@@ -115,3 +115,56 @@ reason = "zvariant_derive 5.15.0 (desktop): alleen in de desktop-/iOS-app van up
 id = "RUSTSEC-2026-0186"
 ignoreUntil = 2027-02-06
 reason = "memmap2 0.5.10 (iOS BlitzKit): alleen in de desktop-/iOS-app van upstream, die Indicia niet bouwt of levert. Niet in het server-image."
+
+# 2026-12-11 (security-PR #2): nieuwe advisories op pakketten die hierboven al om dezelfde reden staan.
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-02-06
+reason = "minimatch 10.2.6: tweede advisory, fix alleen in 11.0.8 (major). Alleen dev-tooling (eslint, @eslint/config-array, typescript-estree, ts-morph via shadcn, glob 13 via Storybook); niet in het runtime-image (bun install --production). Samen met GHSA-g3hv herbeoordelen."
+
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-02-06
+reason = "glob 13.0.6: fix alleen in 14.0.6 (major). Alleen via Storybook (@joshwooding/vite-plugin-react-docgen-typescript, devDependency); niet in het runtime-image. Samen met GHSA-3g3m herbeoordelen."
+
+[[IgnoredVulns]]
+id = "GHSA-qxr8-q827-836c"
+ignoreUntil = 2027-02-06
+reason = "glob 13.0.6: fix alleen in 14.0.6 (major). Alleen via Storybook (@joshwooding/vite-plugin-react-docgen-typescript, devDependency); niet in het runtime-image. Samen met GHSA-3g3m herbeoordelen."
+
+# Rust-lockfiles van de desktop- en iOS-app (desktop/src-tauri, ios/BlitzKit/rust): Indicia bouwt of levert
+# deze apps niet (upstream-workflows verwijderd 2026-11-06), dus de lockfile bijwerken is niet te verifiëren.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-02-26
+reason = "chrono 0.4.45 (desktop): geen gefixte release. Alleen in de desktop-app van upstream, die Indicia niet bouwt of levert. Niet in het server-image."
+
+[[IgnoredVulns]]
+id = "GHSA-8wcq-xq25-7fhm"
+ignoreUntil = 2027-02-26
+reason = "cookie 0.18.2 (desktop, alias RUSTSEC-2026-0594): fix in 0.18.3. Alleen in de desktop-app van upstream, die Indicia niet bouwt of levert. Niet in het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0486"
+ignoreUntil = 2027-02-26
+reason = "rustix 1.1.4/1.1.5 (desktop en iOS): fix in 1.1.6. Alleen in de desktop-/iOS-app van upstream, die Indicia niet bouwt of levert. Niet in het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0649"
+ignoreUntil = 2027-02-26
+reason = "serde_json 1.0.151 (desktop en iOS): fix in 1.0.157. Alleen in de desktop-/iOS-app van upstream, die Indicia niet bouwt of levert. Niet in het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0650"
+ignoreUntil = 2027-02-26
+reason = "serde_json 1.0.151 (desktop en iOS): fix in 1.0.157. Alleen in de desktop-/iOS-app van upstream, die Indicia niet bouwt of levert. Niet in het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0659"
+ignoreUntil = 2027-02-26
+reason = "serde_json 1.0.151 (desktop en iOS): fix in 1.0.156. Alleen in de desktop-/iOS-app van upstream, die Indicia niet bouwt of levert. Niet in het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0592"
+ignoreUntil = 2027-02-26
+reason = "url 2.5.8 (desktop en iOS): fix in 2.5.9. Alleen in de desktop-/iOS-app van upstream, die Indicia niet bouwt of levert. Niet in het server-image."
