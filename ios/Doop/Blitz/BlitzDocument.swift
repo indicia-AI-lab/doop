@@ -50,12 +50,13 @@ final class BlitzDocument: @unchecked Sendable {
         }
     }()
 
-    init(html: String, baseURL: URL, width: Double, height: Double, scale: Float) {
+    init(html: String, baseURL: URL, width: Double, height: Double, scale: Float, transparent: Bool = false) {
         _ = BlitzDocument.installWake
         self.width = UInt32(max(1, width.rounded()))
         self.height = UInt32(max(1, height.rounded()))
         self.scale = scale
         handle = doopblitz_doc_new(html, baseURL.absoluteString, self.width, self.height, scale)
+        doopblitz_doc_set_transparent(handle, transparent)
         id = doopblitz_doc_id(handle)
     }
 
@@ -111,6 +112,14 @@ final class BlitzDocument: @unchecked Sendable {
     /// The element under a point in the frame's CSS pixels, or nil.
     func element(at point: CGPoint) -> UInt64? {
         let node = doopblitz_doc_element_from_point(handle, Float(point.x), Float(point.y))
+        return node == 0 ? nil : node
+    }
+
+    /// The element a tap at a CSS point selects, as the web runtime's probe picks
+    /// it: the whole drawing (a text layer, not a bold run inside it), else the
+    /// nearest element with a box of its own.
+    func pickableElement(at point: CGPoint) -> UInt64? {
+        let node = doopblitz_doc_pick_from_point(handle, Float(point.x), Float(point.y))
         return node == 0 ? nil : node
     }
 

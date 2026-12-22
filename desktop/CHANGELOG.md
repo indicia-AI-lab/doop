@@ -1,5 +1,103 @@
 # Changelog
 
+## [0.16.0](https://github.com/doop-design/doop/compare/desktop-v0.15.2...desktop-v0.16.0) (2026-12-11)
+
+
+### Features
+
+* **agent:** Mistral integration — Le Chat subscription, API key, server free tier, Vibe in Connect AI ([#761](https://github.com/doop-design/doop/issues/761)) ([f2dfee0](https://github.com/doop-design/doop/commit/f2dfee079634b19773ddf2d06b5e607d66d67c87))
+* **desktop:** run canvas tasks on OpenCode over ACP ([#779](https://github.com/doop-design/doop/issues/779)) ([18049d3](https://github.com/doop-design/doop/commit/18049d3cfc66d8e932463210f6d2dc24b75039d8))
+
+
+### Bug Fixes
+
+* **desktop:** let files dropped from Explorer reach the page on Windows ([#839](https://github.com/doop-design/doop/issues/839)) ([ae70757](https://github.com/doop-design/doop/commit/ae707576f7c33805486d821081515e2eee87780a))
+* **desktop:** stop typed keys firing macOS menu items, keep the shortcut hints ([#859](https://github.com/doop-design/doop/issues/859)) ([61b8658](https://github.com/doop-design/doop/commit/61b86583bc23a4cef25ab0aa57ead09c2dce4f95))
+
+## [0.15.2](https://github.com/doop-design/doop/compare/desktop-v0.15.1...desktop-v0.15.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **desktop:** run the Claude Plan on the API key or provider Claude Code is set up with ([#780](https://github.com/doop-design/doop/issues/780)) ([c42a3ac](https://github.com/doop-design/doop/commit/c42a3ace0b12fe95ed01940c2b15550246b8f269))
+
+
+### Documentation
+
+* **desktop:** point macOS builds at the Chromium shell ([#742](https://github.com/doop-design/doop/issues/742)) ([25869be](https://github.com/doop-design/doop/commit/25869be9779208db4dc789185b8172b2be394548))
+
+## [0.15.1](https://github.com/doop-design/doop/compare/desktop-v0.15.0...desktop-v0.15.1) (2026-11-28)
+
+
+### Bug Fixes
+
+* **desktop:** open the browser from the Linux AppImage so Google sign-in works ([#766](https://github.com/doop-design/doop/issues/766)) ([e6e7dc6](https://github.com/doop-design/doop/commit/e6e7dc6158728c721d90930f43de8f302d7aa528))
+
+## [0.15.0](https://github.com/doop-design/doop/compare/desktop-v0.14.0...desktop-v0.15.0) (2026-11-25)
+
+
+### Features
+
+* **desktop:** draw the Windows title bar in the page ([#521](https://github.com/doop-design/doop/issues/521)) ([1687192](https://github.com/doop-design/doop/commit/1687192ac4a1e05b55737dd27bce428db190a2e9))
+
+
+### Bug Fixes
+
+* **agent:** show why a Doop Agent run failed, and stop calling capped runs crashes ([#693](https://github.com/doop-design/doop/issues/693)) ([ac943b0](https://github.com/doop-design/doop/commit/ac943b05b7168f7e65c6d01d4d6fec01f29e10ad))
+* **desktop:** find Claude Code installed with WinGet or npm on Windows ([#716](https://github.com/doop-design/doop/issues/716)) ([3c33e57](https://github.com/doop-design/doop/commit/3c33e572585bf05a5518abfecde211f05acb6989))
+
+## [0.14.0](https://github.com/kgoedecke/doop/compare/desktop-v0.13.0...desktop-v0.14.0) (2026-11-16)
+
+
+### Features
+
+* **canvas:** action registry with ⌘K palette, main menu and editor shortcuts ([#448](https://github.com/kgoedecke/doop/issues/448)) ([1970798](https://github.com/kgoedecke/doop/commit/1970798b4f13c65c90654116d1dcf0ae634856c0))
+* **desktop:** choose the Doop server from the sign-in screen ([#452](https://github.com/kgoedecke/doop/issues/452)) ([f98867a](https://github.com/kgoedecke/doop/commit/f98867a0917c36fcb2e1139b2f984a3ef9b4f0da))
+
+
+### Bug Fixes
+
+* **agent:** raise the resident step limit and finish runs whose work is done ([#517](https://github.com/kgoedecke/doop/issues/517)) ([e17dc2b](https://github.com/kgoedecke/doop/commit/e17dc2b940fb49e18a330cec96008112f2af5233))
+
+## [0.13.0](https://github.com/kgoedecke/doop/compare/desktop-v0.12.0...desktop-v0.13.0) (2026-11-08)
+
+
+### Features
+
+* **desktop:** offer downloaded updates in an in-app card ([#297](https://github.com/kgoedecke/doop/issues/297)) ([c089fd6](https://github.com/kgoedecke/doop/commit/c089fd61b4bb2bc2cfb013c2f950050010d60b05))
+* **desktop:** ship the macOS app on Chromium (CEF), replacing the WebKit app in place ([#423](https://github.com/kgoedecke/doop/issues/423)) ([ddea86b](https://github.com/kgoedecke/doop/commit/ddea86b528b585246000ca1b9cae8ce16635afcd))
+
+
+### Bug Fixes
+
+* **desktop:** give up on a stalled update download ([#430](https://github.com/kgoedecke/doop/issues/430)) ([0b1c1e1](https://github.com/kgoedecke/doop/commit/0b1c1e11becdf299df9a3edeebdb553f6c9748cb))
+
+## [0.12.0](https://github.com/kgoedecke/doop/compare/desktop-v0.11.0...desktop-v0.12.0) (2026-11-04)
+
+
+### Features
+
+* **fonts:** hosted fonts in the Design panel, and fonts from this computer on the desktop ([#352](https://github.com/kgoedecke/doop/issues/352)) ([fcbdb5f](https://github.com/kgoedecke/doop/commit/fcbdb5fef89610246b3cb4f1f68177e972f9fb0e))
+
+
+### Bug Fixes
+
+* **sync:** preserve OSS migrations and complete shared font support ([7148e73](https://github.com/kgoedecke/doop/commit/7148e73675aa8eaa036987d932674a32962a8049))
+
+## [0.11.0](https://github.com/kgoedecke/doop/compare/desktop-v0.10.0...desktop-v0.11.0) (2026-11-01)
+
+
+### Features
+
+* **desktop:** build and release the app for Linux ([#295](https://github.com/kgoedecke/doop/issues/295)) ([56d1174](https://github.com/kgoedecke/doop/commit/56d1174ca3214dcb263c2a0cb7fa76a961fa3331))
+
+## [0.10.0](https://github.com/kgoedecke/doop/compare/desktop-v0.9.0...desktop-v0.10.0) (2026-10-31)
+
+
+### Features
+
+* **desktop:** update the app automatically from a signed feed ([#285](https://github.com/kgoedecke/doop/issues/285)) ([3298742](https://github.com/kgoedecke/doop/commit/329874207677d7cf4790b3231aab46fc7f9462e7))
+
 ## [0.9.0](https://github.com/kgoedecke/doop/compare/desktop-v0.8.0...desktop-v0.9.0) (2026-10-31)
 
 

@@ -3,7 +3,11 @@ import type { Canvas, Frame } from '../shared/types.ts'
 import { readingOrder } from '../shared/frameOrder.ts'
 import { canvasPages, pageFrames } from '../shared/pages.ts'
 import { MAX_PDF_FRAMES, PDF_RENDER_CONCURRENCY } from '../shared/pdfLimits.ts'
-import { findBrowserPath, loadFramePage } from './screenshot.ts'
+import { composedHtml, wholeDocument } from './frameCompose.ts'
+import { designPx } from './renderLimits.ts'
+import { settleFonts } from './renderFonts.ts'
+import { frameViewport, loadFramePage, rendererAvailable } from './screenshot.ts'
+import { rateLimiter } from './rateLimit.ts'
 
 /**
  * Vector PDF export: each frame prints through headless Chrome onto one page
@@ -21,8 +25,6 @@ const MAX_PAGE_PX = 19_200
 /** Chrome's own print-scale floor. */
 const MIN_PRINT_SCALE = 0.1
 
-const FONT_WAIT_MS = 3000
-
 export const PDF_UNAVAILABLE_MESSAGE =
   'PDF export is unavailable: this server has no Chrome or Chromium to render with (set CHROME_PATH)'
 
@@ -35,7 +37,7 @@ export class PdfRendererUnavailableError extends Error {
 }
 
 export function pdfRendererAvailable(): boolean {
-  return findBrowserPath() !== null
+  return rendererAvailable()
 }
 
 interface PageSize {
@@ -47,32 +49,47 @@ interface PageSize {
 /** The paper for a frame, in CSS px, and the print scale that lays the
  *  frame out at its own width on it. */
 export function pageSizeFor(frame: Pick<Frame, 'width' | 'height'>): PageSize {
-  const width = Math.max(1, Math.round(frame.width))
-  const height = Math.max(1, Math.round(frame.height))
+  const width = designPx(frame.width)
+  const height = designPx(frame.height)
   const scale = Math.max(MIN_PRINT_SCALE, Math.min(1, MAX_PAGE_PX / Math.max(width, height)))
   return { width: Math.round(width * scale), height: Math.round(height * scale), scale }
 }
 
-async function waitForFonts(page: Awaited<ReturnType<typeof loadFramePage>>['page']): Promise<void> {
-  const timeout = new Promise<void>((resolve) => setTimeout(resolve, FONT_WAIT_MS))
-  const ready = page.evaluate(() => document.fonts.ready.then(() => undefined)).catch(() => undefined)
-  await Promise.race([ready, timeout])
+function escapeAttribute(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+}
+
+/**
+ * The page Chrome prints: the frame in an iframe of the frame's size, as the
+ * canvas shows it. Printed bare, a document taller than the frame paginates,
+ * and Chrome moves a block that does not fit the sheet (a grid row, a card)
+ * whole onto the next sheet, leaving a hole where it stood; an iframe is
+ * never split, clips its content at the frame's edge, and keeps viewport
+ * units at the frame's size. Relative URLs resolve against the shell's
+ * `<base>`, which a srcdoc document inherits.
+ */
+export function printShell(frame: Pick<Frame, 'width' | 'height' | 'html' | 'canvasId'>): string {
+  const width = designPx(frame.width)
+  const height = designPx(frame.height)
+  /* composed here: the shell is loaded as written, and the design is inside its iframe */
+  const html = frame.html ? composedHtml(frame.canvasId, frame.html) : '<!doctype html><html><body></body></html>'
+  return (
+    '<!doctype html><html><head><style>html,body{margin:0;overflow:hidden}' +
+    `iframe{display:block;border:0;width:${width}px;height:${height}px}</style></head>` +
+    `<body><iframe srcdoc="${escapeAttribute(html)}"></iframe></body></html>`
+  )
 }
 
 /** One frame as a single-page PDF. */
 export async function renderFramePdfPage(frame: Frame): Promise<Uint8Array> {
   if (!pdfRendererAvailable()) throw new PdfRendererUnavailableError()
-  const loaded = await loadFramePage(frame)
+  const loaded = await loadFramePage(wholeDocument({ ...frame, html: printShell(frame) }))
   const { page } = loaded
   try {
     const size = pageSizeFor(frame)
-    await page.setViewport({
-      width: Math.max(1, Math.round(frame.width)),
-      height: Math.max(1, Math.round(frame.height)),
-      deviceScaleFactor: 1,
-    })
+    await page.setViewport(frameViewport(frame.width, frame.height))
     await page.emulateMediaType('screen')
-    await waitForFonts(page)
+    await settleFonts(page.mainFrame().childFrames()[0] ?? page.mainFrame())
     return await page.pdf({
       width: `${size.width}px`,
       height: `${size.height}px`,
@@ -80,8 +97,7 @@ export async function renderFramePdfPage(frame: Frame): Promise<Uint8Array> {
       margin: { top: 0, right: 0, bottom: 0, left: 0 },
       printBackground: true,
       preferCSSPageSize: false,
-      /* content running past the frame's bottom edge would spill onto a
-         second sheet; the frame is the first one only */
+      /* the iframe fills the sheet exactly; a rounding spill makes no second page */
       pageRanges: '1',
       timeout: 30_000,
     })
@@ -97,7 +113,7 @@ export async function renderFramePdfPage(frame: Frame): Promise<Uint8Array> {
  * browser page) once the caller has given up.
  */
 export async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length)
+  const results = Array.from<R>({ length: items.length })
   let next = 0
   let failed = false
   async function worker() {
@@ -165,19 +181,11 @@ export function selectPdfFrames(canvas: Canvas, request: { frameIds?: string[]; 
 }
 
 /* Every page is a full browser render: meter exports per account. */
-const PDF_EXPORTS_PER_MIN = 6
-const exportHits = new Map<string, number[]>()
+const pdfExports = rateLimiter({ limit: 6, windowMs: 60_000 })
 
 /** Claims one export from `key`'s per-minute budget; false when it is spent. */
 export function takePdfExportSlot(key: string, now = Date.now()): boolean {
-  const hits = (exportHits.get(key) ?? []).filter((t) => now - t < 60_000)
-  if (hits.length >= PDF_EXPORTS_PER_MIN) {
-    exportHits.set(key, hits)
-    return false
-  }
-  hits.push(now)
-  exportHits.set(key, hits)
-  return true
+  return pdfExports.take(key, now)
 }
 
 /** A download name for the PDF: the frame's name for one frame, else the canvas's. */

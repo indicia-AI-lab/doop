@@ -6,6 +6,19 @@ lists every file in this folder.
 
 ## Active
 
+- [skills.md](skills.md) - Team skills: named markdown instructions a workspace or person writes
+  once, invoked by `/handle` in a request and added to the resident agent's system prompt for that
+  run; storage, `/api/skills`, the settings card. Issue #380.
+- [image-descriptions.md](image-descriptions.md) - Model-written descriptions of uploaded images,
+  stored once per asset, billed to the uploader, eligible owner or server behind an
+  Agents setting, and surfaced to MCP and resident agents as `images` per frame.
+- [components.md](components.md) - Reusable components: mains, materialized instances, `<doop-use>`,
+  props, enum variants, slots, overrides and three-way merge, propagation and sign-off, libraries,
+  the MCP and resident tools, and the editor UI.
+- [design-tokens.md](design-tokens.md) - Design tokens and themes: Paper's eleven token types as
+  CSS custom properties per canvas, the managed `<style data-doop-tokens>` block every frame
+  carries, propagation as annotation writes, modes via `data-doop-mode`, REST + MCP + the
+  styleguide export, and the Layers panel's Tokens tab.
 - [prototyping.md](prototyping.md) - Clickable prototypes: interaction data attributes in frame
   HTML (triggers, actions, transitions, canonical form), per-page flow start, the prototype player
   and `/c/<id>/proto`, the editor's Prototype mode and connectors, and the MCP tools.
@@ -32,3 +45,16 @@ lists every file in this folder.
   editor's read-only mode.
 - [workspaces-billing.md](workspaces-billing.md) - Shared workspaces (org-level canvas access with
   roles) and the per-seat Team plan on Stripe: data model, entitlement rules, API, webhook flow.
+- [workspace-component-library.md](workspace-component-library.md) - Workspace component libraries:
+  published snapshots, linked definitions without a local main, resolve-on-write, updates pulled on
+  request, the agent and editor surfaces, who may publish, the Team-plan upsell on canvases without
+  a library and resuming after checkout.
+- [storybook-import.md](storybook-import.md) - Storybook import: a team's real components from its
+  published Storybook (or, through the CLI, one on localhost) as Doop components with variants as
+  CSS, tokens light and dark and fonts in the library; sync, fidelity check, REST, MCP and CLI.
+- [canvas-performance.md](canvas-performance.md) - Big canvases that follow the hand, in the browser: the problem
+  measured in November, Kevin's canvas as the reference, improvement without targets, one cause per change, Chromium
+  only, the product rules, and what "worse" means against the benchmark's noise.
+- [folders-and-groups.md](folders-and-groups.md) - Folders and user groups inside a workspace: who
+  sees, edits and approves which canvases, approvers-only sign-off, turning personal canvases off,
+  invite roles, and the offboarding rule.

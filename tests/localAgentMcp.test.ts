@@ -12,7 +12,9 @@ vi.mock('../server/localAgentPreferences.ts', () => ({
   saveLocalAgentPreference: vi.fn(),
 }))
 vi.mock('../server/access.ts', () => ({ canEditCanvas: (user: string) => user === 'alice' }))
-vi.mock('../server/store.ts', () => ({ store: { getCanvas: (id: string) => ({ id }), canvases: new Map() } }))
+vi.mock('../server/store.ts', () => ({
+  store: { getCanvas: (id: string) => ({ id }), load: async (id: string) => ({ id }), canvases: new Map() },
+}))
 
 import { handleLocalAgentMcp } from '../server/localAgent.ts'
 import { localAgentRuns } from '../server/localAgentRuns.ts'
@@ -25,8 +27,8 @@ beforeAll(async () => {
   app.all('/local-agent/mcp/:id', (req, res, next) => {
     handleLocalAgentMcp(req, res).catch(next)
   })
-  await new Promise<void>((resolve) => {
-    server = app.listen(0, '127.0.0.1', resolve)
+  await new Promise<void>((resolve, reject) => {
+    server = app.listen(0, '127.0.0.1', (error) => (error ? reject(error) : resolve()))
   })
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })

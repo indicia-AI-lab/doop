@@ -8,7 +8,15 @@
 // strip at the top of the page (src/components/DesktopTabs.tsx) and leaves
 // room for the traffic lights. Tabs are purely a web-app concept — the shell
 // only marks the page as desktop; opening links in the system browser goes
-// through the opener plugin, granted in capabilities/default.json.
+// through the `open_external` command (src/external.rs), granted in
+// capabilities/default.json.
+//
+// Windows opens with the native frame, and the page drops it itself
+// (set_decorations, granted in capabilities/default.json) and draws the
+// caption buttons at the end of the tab strip (src/lib/windowFrame.ts). The
+// page rather than the shell decides because the two ship apart: a server
+// running an older app never drops the frame, so the window always keeps a
+// way to be closed.
 //
 // Because tabs live in the page, the macOS menu is built here rather than
 // taken from Tauri's default: that one binds Cmd+W to "Close Window", which
@@ -33,26 +41,50 @@
 // same thread) seeded with wry's default of ~/Downloads/<server filename>,
 // then reveals the finished file in Finder / Explorer, since the webview
 // has no download bar of its own.
+//
+// The same sources also build the Chromium shell (../src-tauri-chromium, Tauri
+// 3's CEF runtime), which is the macOS app: WebKit runs every sandboxed frame
+// iframe in the editor's own process, Chromium runs them out of process. Its
+// differences are the `cfg(chromium)` blocks, set by build.rs when the CEF
+// runtime is linked.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(target_os = "macos")]
-use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{AboutMetadata, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 #[cfg(target_os = "macos")]
 use tauri::Emitter;
+mod app_menu;
+#[cfg(target_os = "linux")]
+mod appimage;
+mod acp;
 mod claude;
 mod claude_extension;
+mod cli_agents;
 mod codex;
-#[cfg(target_os = "macos")]
+mod external;
+mod fonts;
+mod host_env;
+mod server;
 mod updates;
 mod view_menu;
+mod vibe;
+#[cfg(all(chromium, target_os = "macos"))]
+mod webkit_migration;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::webview::DownloadEvent;
+use tauri::webview::{DownloadEvent, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
+
+/// The runtime the shell's menu items are typed over: Tauri 2's system
+/// webview, or Tauri 3's type-erased runtime, which carries CEF.
+#[cfg(not(chromium))]
+type ShellRuntime = tauri::Wry;
+#[cfg(chromium)]
+type ShellRuntime = tauri::DynRuntime;
 
 /// Bring the (only) window forward: after a doop:// link, or when a second
 /// instance was launched to deliver one.
@@ -63,8 +95,9 @@ fn focus_main_window(app: &AppHandle) {
     }
 }
 
-/// The hosted app this shell wraps. Self-hosters can point release builds at
-/// their own instance without patching the source:
+/// The hosted app this shell wraps unless the person picks another server
+/// (src/server.rs). Self-hosters can also build a shell that opens their own
+/// instance by default:
 ///   DOOP_APP_URL=https://doop.example.com npm run build
 /// (When overriding, also put the origin in capabilities/default.json or the
 /// page cannot reach the shell's IPC — external links then open in-window.)
@@ -73,18 +106,9 @@ const APP_URL: &str = match option_env!("DOOP_APP_URL") {
     None => "https://doop.design",
 };
 
+/// The server this launch opens (src/server.rs), without a trailing slash.
 fn base_url() -> String {
-    if cfg!(debug_assertions) {
-        // A second worktree runs its dev pair on other ports (vite.config.ts);
-        // DOOP_DEV_URL points a dev shell at it. Keep tauri.conf.json's devUrl
-        // in step so IPC keeps treating the pages as local.
-        option_env!("DOOP_DEV_URL")
-            .unwrap_or("http://localhost:4300")
-            .trim_end_matches('/')
-            .to_string()
-    } else {
-        APP_URL.trim_end_matches('/').to_string()
-    }
+    server::active_url()
 }
 
 /// Where the traffic lights sit: on the tab strip's content line. The strip
@@ -142,58 +166,85 @@ const CLOSE_TAB: &str = "close-tab";
 /// by "Close Tab" in the File menu. Everything else stays: the app menu
 /// (with Check for Updates added below About), Edit (the predefined items
 /// are what make Cmd+C/V/Z reach the webview at all), View (the canvas's
-/// view toggles and zoom, src/view_menu.rs) and Window.
+/// view toggles and zoom, src/view_menu.rs) and Window. This is the bar until
+/// the page builds its own from the action registry (src/app_menu.rs); a page
+/// older than that keeps it.
 #[cfg(target_os = "macos")]
-fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<ShellRuntime>> {
+    let file = Submenu::with_items(app, "File", true, &[&close_tab_item(app)?])?;
+    let edit = Submenu::with_items(app, "Edit", true, &text_edit_items(app)?.each())?;
+    let view = view_menu::submenu(app)?;
+    Menu::with_items(
+        app,
+        &[
+            &app_submenu(app)?,
+            &file,
+            &edit,
+            &view,
+            &window_submenu(app)?,
+        ],
+    )
+}
+
+/// The app menu: About, Check for Updates, Services, Hide and Quit.
+#[cfg(target_os = "macos")]
+fn app_submenu(app: &AppHandle) -> tauri::Result<Submenu<ShellRuntime>> {
     let pkg = app.package_info();
     let about = AboutMetadata {
         name: Some(pkg.name.clone()),
         version: Some(pkg.version.to_string()),
         ..Default::default()
     };
-    let app_menu = Submenu::with_items(
-        app,
-        pkg.name.clone(),
-        true,
-        &[
-            &PredefinedMenuItem::about(app, None, Some(about))?,
-            &updates::menu_item(app)?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::services(app, None)?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::hide(app, None)?,
-            &PredefinedMenuItem::hide_others(app, None)?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::quit(app, None)?,
-        ],
-    )?;
-    let file = Submenu::with_items(
-        app,
-        "File",
-        true,
-        &[&MenuItem::with_id(
-            app,
-            CLOSE_TAB,
-            "Close Tab",
-            true,
-            Some("Cmd+W"),
-        )?],
-    )?;
-    let edit = Submenu::with_items(
-        app,
-        "Edit",
-        true,
-        &[
-            &PredefinedMenuItem::undo(app, None)?,
-            &PredefinedMenuItem::redo(app, None)?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::cut(app, None)?,
-            &PredefinedMenuItem::copy(app, None)?,
-            &PredefinedMenuItem::paste(app, None)?,
-            &PredefinedMenuItem::select_all(app, None)?,
-        ],
-    )?;
-    let view = view_menu::submenu(app)?;
+    let about = PredefinedMenuItem::about(app, None, Some(about))?;
+    let check_updates = updates::menu::item(app)?;
+    let server_reset = server::menu::item(app)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let services = PredefinedMenuItem::services(app, None)?;
+    let hide = PredefinedMenuItem::hide(app, None)?;
+    let hide_others = PredefinedMenuItem::hide_others(app, None)?;
+    let quit = PredefinedMenuItem::quit(app, None)?;
+    let mut app_items: Vec<&dyn IsMenuItem<ShellRuntime>> = vec![&about, &check_updates];
+    // only while another server is chosen: the way back from one that no
+    // longer loads (src/server.rs)
+    if let Some(item) = &server_reset {
+        app_items.push(item);
+    }
+    app_items.extend([
+        &separator as &dyn IsMenuItem<ShellRuntime>,
+        &services,
+        &separator,
+        &hide,
+        &hide_others,
+        &separator,
+        &quit,
+    ]);
+    Submenu::with_items(app, pkg.name.clone(), true, &app_items)
+}
+
+/// File's Close Tab (Cmd+W), relayed to the page as `close-tab`.
+#[cfg(target_os = "macos")]
+fn close_tab_item(app: &AppHandle) -> tauri::Result<MenuItem<ShellRuntime>> {
+    MenuItem::with_id(app, CLOSE_TAB, "Close Tab", true, Some("Cmd+W"))
+}
+
+/// The system's text editing commands: AppKit sends them to the focused
+/// field, which is how Cmd+Z / X / C / V / A reach an input in the webview.
+#[cfg(target_os = "macos")]
+fn text_edit_items(app: &AppHandle) -> tauri::Result<MenuEntries> {
+    Ok(MenuEntries(vec![
+        Box::new(PredefinedMenuItem::undo(app, None)?),
+        Box::new(PredefinedMenuItem::redo(app, None)?),
+        Box::new(PredefinedMenuItem::separator(app)?),
+        Box::new(PredefinedMenuItem::cut(app, None)?),
+        Box::new(PredefinedMenuItem::copy(app, None)?),
+        Box::new(PredefinedMenuItem::paste(app, None)?),
+        Box::new(PredefinedMenuItem::select_all(app, None)?),
+    ]))
+}
+
+/// The Window menu, which AppKit fills with the open windows.
+#[cfg(target_os = "macos")]
+fn window_submenu(app: &AppHandle) -> tauri::Result<Submenu<ShellRuntime>> {
     let window = Submenu::with_items(
         app,
         "Window",
@@ -203,15 +254,84 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &PredefinedMenuItem::maximize(app, None)?,
         ],
     )?;
-    Menu::with_items(app, &[&app_menu, &file, &edit, &view, &window])
+    window.set_as_windows_menu_for_nsapp()?;
+    Ok(window)
 }
 
+/// A submenu's rows, built in pieces and handed to `Submenu::with_items`.
+#[cfg(target_os = "macos")]
+struct MenuEntries(Vec<Box<dyn IsMenuItem<ShellRuntime>>>);
+
+#[cfg(target_os = "macos")]
+impl MenuEntries {
+    fn each(&self) -> Vec<&dyn IsMenuItem<ShellRuntime>> {
+        self.0.iter().map(|entry| entry.as_ref()).collect()
+    }
+}
+
+/// The Chromium shell's runtime settings. Session cookies outlive a restart
+/// (CEF drops them on exit by default), so quitting never signs anyone out.
+/// The profile lives in the app's data directory rather than CEF's default
+/// under Caches, which cache cleaners and low-disk purges empty; debug builds
+/// keep their own, since they encrypt cookies with a mock keychain a release
+/// build cannot read (and the reverse). A debug build opens Chrome's remote
+/// debugging on the port named by DOOP_CEF_DEBUG_PORT (chrome://inspect, or a
+/// CDP client), which is how the frames' renderer processes are inspected;
+/// release builds never listen.
+#[cfg(chromium)]
+fn chromium_runtime() -> tauri_runtime_cef::Cef {
+    let mut cef = tauri_runtime_cef::Cef::default().persist_session_cookies(true);
+    if let Some(profile) = chromium_profile_dir() {
+        cef = cef.root_cache_path(profile);
+    }
+    let port = std::env::var("DOOP_CEF_DEBUG_PORT")
+        .ok()
+        .and_then(|port| port.parse().ok())
+        .filter(|_| cfg!(debug_assertions));
+    match port {
+        Some(port) => cef.remote_debugging(tauri_runtime_cef::RemoteDebugging::Port {
+            port,
+            allowed_origins: Vec::new(),
+        }),
+        None => cef,
+    }
+}
+
+/// Application Support/<identifier>/cef, worked out by hand: the runtime is
+/// configured before the app (and its path resolver) exists. Keep the
+/// identifier in step with both tauri.conf.json files.
+#[cfg(chromium)]
+fn chromium_profile_dir() -> Option<PathBuf> {
+    const IDENTIFIER: &str = "design.doop.desktop";
+    let home = std::env::var_os("HOME")?;
+    let profile = if cfg!(debug_assertions) {
+        "cef-dev"
+    } else {
+        "cef"
+    };
+    Some(
+        PathBuf::from(home)
+            .join("Library/Application Support")
+            .join(IDENTIFIER)
+            .join(profile),
+    )
+}
+
+// CEF starts its renderer, GPU and utility processes from this same binary;
+// the entry point hands those to Chromium before any of main() runs.
+#[cfg_attr(chromium, tauri_runtime_cef::cef_entry_point)]
 fn main() {
+    let builder = tauri::Builder::default();
+    #[cfg(chromium)]
+    let builder = builder.runtime(chromium_runtime());
     // single-instance must be the first plugin so a second launch is caught
     // before anything else initialises; it hands the launch's URL args to
     // the deep-link plugin through the `deep-link` feature.
-    let builder = tauri::Builder::default()
+    let builder = builder
         .manage(claude::ClaudeState::default())
+        .manage(cli_agents::CliAgentState::default())
+        .manage(fonts::LocalFonts::default())
+        .manage(app_menu::AppMenu::default())
         .invoke_handler(tauri::generate_handler![
             claude::claude_status,
             claude::claude_connect,
@@ -219,25 +339,44 @@ fn main() {
             claude::claude_install,
             claude::claude_choose_cli,
             claude::claude_reset_cli,
+            claude::claude_subscription_only,
             claude::claude_run,
             claude::claude_stop,
             claude_extension::claude_add_extension,
+            cli_agents::cli_agent_status,
+            cli_agents::cli_agent_connect,
+            cli_agents::cli_agent_run,
+            cli_agents::cli_agent_stop,
             codex::codex_add_mcp,
-            view_menu::view_menu_state
+            vibe::vibe_add_mcp,
+            external::open_external,
+            fonts::fonts_choose_local,
+            fonts::fonts_read_local,
+            server::server_status,
+            server::server_choose,
+            view_menu::view_menu_state,
+            app_menu::app_menu_set,
+            app_menu::app_menu_state,
+            updates::update_card_ready,
+            updates::update_restart
         ])
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main_window(app)
         }))
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_deep_link::init());
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(target_os = "macos")]
     let builder = builder.menu(build_menu).on_menu_event(|app, event| {
         if event.id() == CLOSE_TAB {
             let _ = app.emit(CLOSE_TAB, ());
-        } else if event.id() == updates::MENU_ID {
-            updates::check(app);
+        } else if event.id() == updates::menu::MENU_ID {
+            updates::menu::check(app);
+        } else if event.id() == server::menu::MENU_ID {
+            server::menu::reset(app);
         } else {
             view_menu::relay(app, event.id().as_ref());
+            app_menu::relay(app, event.id().as_ref());
         }
     });
     builder
@@ -260,38 +399,70 @@ fn main() {
         .setup(|app| {
             // macOS registers doop:// from the bundle's Info.plist, so it
             // only works installed; Windows and Linux can register at
-            // runtime, which also makes `tauri dev` receive links.
-            #[cfg(any(windows, target_os = "linux"))]
+            // runtime, which also makes `tauri dev` receive links. On Linux
+            // the plugin runs the host's xdg-mime and update-desktop-database,
+            // which a system may lack: links then do not come back, but the
+            // app still opens (and an AppImage registers again below, under
+            // the host's environment: src/appimage.rs).
+            #[cfg(windows)]
             app.deep_link().register_all()?;
+            #[cfg(target_os = "linux")]
+            if let Err(error) = app.deep_link().register_all() {
+                eprintln!("Registering doop:// links failed: {error}");
+            }
+            #[cfg(target_os = "linux")]
+            appimage::integrate(app.handle());
             let focus_handle = app.handle().clone();
             app.deep_link().on_open_url(move |_event| focus_main_window(&focus_handle));
+            updates::start(app.handle());
+            // before the page builds its menu bar: a pick says whether a key fired it
+            #[cfg(target_os = "macos")]
+            app_menu::hear_keys();
+            server::grant(app.handle())?;
 
             let handle = app.handle().clone();
-            let entry = format!("{}/auth", base_url());
+            let entry = format!("{}/auth", server::active(app.handle()));
+            // The first Chromium launch after the WebKit app opens hidden on
+            // the app's origin and brings the WebKit storage over before the
+            // app loads (src/webkit_migration.rs).
+            #[cfg(all(chromium, target_os = "macos"))]
+            let migrating = webkit_migration::pending();
+            #[cfg(not(all(chromium, target_os = "macos")))]
+            let migrating = false;
+            let first_url: Url = if migrating {
+                #[cfg(all(chromium, target_os = "macos"))]
+                {
+                    let origin = Url::parse(&base_url())?;
+                    webkit_migration::start(app.handle(), origin.clone(), entry.parse()?);
+                    webkit_migration::landing(&origin)
+                }
+                #[cfg(not(all(chromium, target_os = "macos")))]
+                unreachable!()
+            } else {
+                entry.parse()?
+            };
             // Hosts that stay inside the shell; any other http(s) target opens
             // in the system browser. Hostless web schemes (about:, blob:) stay
             // in — sandboxed frame content depends on them — but mailto: and
             // tel: are hostless too and WKWebView drops them silently, so they
             // go to the system handler (Mail) instead.
-            let mut app_hosts: Vec<String> =
-                vec!["localhost".into(), "127.0.0.1".into()];
-            if let Some(host) = Url::parse(APP_URL)?.host_str() {
-                app_hosts.push(host.to_string());
-                app_hosts.push(match host.strip_prefix("www.") {
-                    Some(bare) => bare.to_string(),
-                    None => format!("www.{host}"),
-                });
-            }
+            let app_hosts = server::app_hosts(server::active(app.handle()));
             // Marks every page loaded in the shell so the app can tell desktop
             // sessions from browser ones (src/lib/shell.ts) and render the
             // tab strip; the version lets the app adapt to shell capabilities
             // (traffic-light inset arrived with the overlay title bar, 0.1.2)
             // and the platform tells it which window framing it lives under.
             let desktop_marker = format!(
-                "window.__DOOP_DESKTOP__ = '{}'; window.__DOOP_DESKTOP_PLATFORM__ = '{}'; window.__DOOP_CLAUDE_CLI__ = true; window.__DOOP_CLAUDE_INSTALL__ = true; window.__DOOP_CLAUDE_CHOOSE__ = true; window.__DOOP_CLAUDE_EXTENSION__ = {}; window.__DOOP_CODEX_SETUP__ = true; window.__DOOP_VIEW_MENU__ = true;",
+                "window.__DOOP_DESKTOP__ = '{}'; window.__DOOP_DESKTOP_PLATFORM__ = '{}'; window.__DOOP_CLAUDE_CLI__ = true; window.__DOOP_CLAUDE_INSTALL__ = true; window.__DOOP_CLAUDE_CHOOSE__ = true; window.__DOOP_CLAUDE_LOGIN__ = true; window.__DOOP_CLAUDE_EXTENSION__ = {}; window.__DOOP_CODEX_SETUP__ = true; window.__DOOP_VIBE_SETUP__ = true; window.__DOOP_VIEW_MENU__ = true; window.__DOOP_APP_MENU__ = {}; window.__DOOP_MENU_KEYS__ = {}; window.__DOOP_LOCAL_FONTS__ = true; window.__DOOP_UPDATE_CARD__ = true; window.__DOOP_SERVER_CHOOSE__ = true; window.__DOOP_OPEN_EXTERNAL__ = true; window.__DOOP_CLI_AGENTS__ = {};",
                 app.package_info().version,
                 std::env::consts::OS,
-                cfg!(any(target_os = "macos", target_os = "windows"))
+                cfg!(any(target_os = "macos", target_os = "windows")),
+                // only macOS has a menu bar for the page to build (app_menu.rs)
+                cfg!(target_os = "macos"),
+                // a menu pick says reliably that a key fired it (app_menu::hear_keys)
+                cfg!(target_os = "macos"),
+                // the CLIs this shell can run tasks on over ACP (cli_agents.rs)
+                serde_json::json!(cli_agents::ids())
             );
             // macOS never reports the saved path on `Finished`, so remember
             // the destinations chosen on `Requested`, keyed by URL. The same
@@ -302,13 +473,26 @@ fn main() {
             let downloads: Mutex<HashMap<String, VecDeque<PathBuf>>> =
                 Mutex::new(HashMap::new());
             let builder =
-                WebviewWindowBuilder::new(app, "main", WebviewUrl::External(entry.parse()?))
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::External(first_url))
                     .initialization_script(&desktop_marker)
+                    // Files dropped from the desktop (an image onto the
+                    // canvas, a font, an import) are handled by the page's own
+                    // HTML5 drop listeners. Tauri's handler would swallow
+                    // them: on Windows WebView2 then never fires `drop`, and
+                    // nothing here listens to Tauri's drag-drop events.
+                    .disable_drag_drop_handler()
                     .on_download(move |_webview, event| {
                         match event {
                             DownloadEvent::Requested { url, destination } => {
                                 let mut picker = rfd::FileDialog::new().set_title("Save export");
-                                if let Some(dir) = destination.parent() {
+                                // wry suggests ~/Downloads/<name>, CEF the bare
+                                // name; both panels open in Downloads.
+                                let dir = destination
+                                    .parent()
+                                    .filter(|dir| !dir.as_os_str().is_empty())
+                                    .map(PathBuf::from)
+                                    .or_else(|| download_handle.path().download_dir().ok());
+                                if let Some(dir) = dir {
                                     picker = picker.set_directory(dir);
                                 }
                                 if let Some(name) = destination.file_name().and_then(|n| n.to_str()) {
@@ -347,17 +531,53 @@ fn main() {
                         }
                         true
                     })
+                    .on_page_load(move |window, payload| {
+                        if payload.event() == PageLoadEvent::Started {
+                            updates::page_loading(window.app_handle());
+                            // Windows: the page drops the native frame once it
+                            // has loaded (src/lib/windowFrame.ts). Give it back
+                            // on every full load, so a page that never takes
+                            // over (the webview's error page after a failed
+                            // reload, an older app) still has a way to close.
+                            #[cfg(windows)]
+                            let _ = window.set_decorations(true);
+                        }
+                        #[cfg(all(chromium, target_os = "macos"))]
+                        if migrating {
+                            let on_landing = payload.url().path() == webkit_migration::LANDING_PATH;
+                            match payload.event() {
+                                PageLoadEvent::Finished if on_landing => webkit_migration::landed(window),
+                                PageLoadEvent::Started if !on_landing => {
+                                    let _ = window.show();
+                                }
+                                _ => {}
+                            }
+                        }
+                    })
                     .title("doop")
+                    .visible(!migrating)
                     .inner_size(1440.0, 900.0)
                     .min_inner_size(900.0, 600.0)
                     .on_navigation(move |url| {
+                        // A file dropped where no page listener takes it would
+                        // load in place of the app, which has no Back button.
+                        if url.scheme() == "file" {
+                            return false;
+                        }
                         let in_app = match (url.scheme(), url.host_str()) {
                             ("mailto" | "tel", _) => false,
                             (_, Some(host)) => app_hosts.iter().any(|h| h == host),
                             (_, None) => true,
                         };
                         if !in_app {
-                            let _ = handle.opener().open_url(url.as_str(), None::<String>);
+                            // off the UI thread: opening can wait on xdg-open
+                            let handle = handle.clone();
+                            let url = url.to_string();
+                            std::thread::spawn(move || {
+                                if let Err(error) = external::open_url(&handle, &url) {
+                                    eprintln!("Opening {url} failed: {error}");
+                                }
+                            });
                         }
                         in_app
                     });
@@ -366,6 +586,7 @@ fn main() {
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true);
             let _webview_window = builder.build()?;
+            server::check_on_launch(app.handle(), entry.parse()?);
             #[cfg(target_os = "macos")]
             if let Ok(ns_window) = _webview_window.ns_window() {
                 place_traffic_lights(ns_window);
@@ -377,6 +598,8 @@ fn main() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
                 claude::shutdown(&app.state::<claude::ClaudeState>());
+                cli_agents::shutdown(&app.state::<cli_agents::CliAgentState>());
+                updates::install_on_quit(app);
             }
         });
 }

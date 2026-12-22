@@ -64,7 +64,7 @@ export interface SubscriptionPatch {
   billingEventAt: number
 }
 
-export function subscriptionPatch(sub: Stripe.Subscription, at = Math.floor(Date.now() / 1000)): SubscriptionPatch {
+function subscriptionPatch(sub: Stripe.Subscription, at = Math.floor(Date.now() / 1000)): SubscriptionPatch {
   const item = sub.items.data[0]
   const interval = item?.price.recurring?.interval
   /* current_period_end moved from the subscription to its items in the
@@ -155,16 +155,23 @@ export async function fetchSubscription(
   return subscriptionPatch(sub)
 }
 
-/** Keep the billed quantity equal to the member count. Stripe prorates the
- *  difference on the next invoice. Silently nothing without a live
- *  subscription — a workspace that never paid has no quantity to keep. */
+/** Keep the billed quantity equal to the member count. An added seat is
+ *  invoiced and charged at once for the rest of the period; a removed seat
+ *  becomes a credit on the next invoice, so nobody gets a negative invoice
+ *  per departure. Silently nothing without a live subscription — a
+ *  workspace that never paid has no quantity to keep. */
 export async function syncSeats(ws: BillableWorkspace, seats: number): Promise<void> {
   if (!ws.stripeSubscriptionId) return
   const sub = await stripe().subscriptions.retrieve(ws.stripeSubscriptionId)
   if (sub.status === 'canceled' || sub.status === 'incomplete_expired') return
   const item = sub.items.data[0]
   if (!item || item.quantity === seats) return
-  await stripe().subscriptionItems.update(item.id, { quantity: Math.max(1, seats) })
+  const quantity = Math.max(1, seats)
+  const growing = quantity > (item.quantity ?? 0)
+  await stripe().subscriptionItems.update(item.id, {
+    quantity,
+    proration_behavior: growing ? 'always_invoice' : 'create_prorations',
+  })
 }
 
 /** Deleting a workspace ends its subscription now — nobody should keep

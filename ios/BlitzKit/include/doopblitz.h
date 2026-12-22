@@ -25,7 +25,10 @@ void doopblitz_doc_set_html(DoopBlitzDoc *doc, const char *html);
 void doopblitz_doc_set_viewport(DoopBlitzDoc *doc, uint32_t width, uint32_t height, float scale);
 bool doopblitz_doc_loading(const DoopBlitzDoc *doc);
 
-/// RGBA8, premultiplied alpha over white. Free with doopblitz_buffer_free.
+/// Let the canvas supply its own backdrop. Defaults to white and persists across HTML changes.
+void doopblitz_doc_set_transparent(DoopBlitzDoc *doc, bool transparent);
+
+/// RGBA8, premultiplied alpha. Free with doopblitz_buffer_free.
 uint8_t *doopblitz_doc_render(DoopBlitzDoc *doc, uint32_t *out_width, uint32_t *out_height, size_t *out_len);
 /// Same, with CSS animations advanced to `time` seconds.
 uint8_t *doopblitz_doc_render_at(DoopBlitzDoc *doc, double time, uint32_t *out_width, uint32_t *out_height, size_t *out_len);
@@ -41,6 +44,8 @@ void doopblitz_buffer_free(uint8_t *ptr, size_t len);
 
 /// Node ids are opaque non-zero values; 0 means none.
 uint64_t doopblitz_doc_element_from_point(DoopBlitzDoc *doc, float x, float y);
+/// The element a tap there selects: its drawing, else the nearest element with a box.
+uint64_t doopblitz_doc_pick_from_point(DoopBlitzDoc *doc, float x, float y);
 uint64_t doopblitz_doc_query_selector(const DoopBlitzDoc *doc, const char *selector);
 uint64_t doopblitz_node_parent(const DoopBlitzDoc *doc, uint64_t node);
 /// out receives x, y, width, height in CSS pixels.

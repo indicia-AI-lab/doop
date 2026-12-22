@@ -3,7 +3,10 @@ import type Anthropic from '@anthropic-ai/sdk'
 import {
   _internal,
   IMAGE_OMITTED_NOTE,
+  deepseekConfig,
   geminiConfig,
+  kimiConfig,
+  lechatConfig,
   openrouterConfig,
   runChatCompletionsTurn,
 } from '../server/chatCompletionsAgent.ts'
@@ -13,7 +16,8 @@ import { IMAGE_NOTE, ModelAuthError, ModelUnavailableError } from '../server/ope
  * The Chat Completions transport speaks the same Anthropic message shape the
  * agent loop is written in. These tests pin the mapping in both directions,
  * the degraded no-vision path (images become text notes), and the fixed
- * request/headers — without ever calling OpenRouter or Google.
+ * request/headers — without ever calling OpenRouter, Google, DeepSeek or
+ * Moonshot.
  */
 
 const { toMessages, toTools, fromCompletion } = _internal
@@ -169,6 +173,35 @@ describe('fromCompletion', () => {
     )
     expect(() => fromCompletion({ error: { message: 'internal blip' } }, 'OpenRouter')).toThrow(/internal blip/)
   })
+
+  it('reads content given as an array of parts (Mistral reasoning models)', () => {
+    const res = fromCompletion(
+      {
+        choices: [
+          {
+            finish_reason: 'end_turn',
+            message: {
+              content: [
+                {
+                  type: 'thinking',
+                  thinking: [{ type: 'text', text: 'let me think' }],
+                  signature: 'opaque',
+                  closed: true,
+                },
+                { type: 'text', text: 'Here it is.' },
+              ],
+            },
+          },
+        ],
+      },
+      'Le Chat',
+    )
+    expect(res.stop_reason).toBe('end_turn')
+    expect(res.content).toEqual([
+      { type: 'thinking', thinking: 'let me think', signature: '' },
+      { type: 'text', text: 'Here it is.' },
+    ])
+  })
 })
 
 describe('the request', () => {
@@ -196,6 +229,22 @@ describe('the request', () => {
     expect(body.tool_choice).toBe('auto')
   })
 
+  it('sends a Le Chat turn with the id token, tenant headers and reasoning effort', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 }))
+    await runChatCompletionsTurn(lechatConfig('id-token', 'org-1', 'ws-1', 'glm-5.3', false, 'high'), req)
+    const [url, init] = fetchSpy.mock.calls[0]!
+    expect(String(url)).toBe('https://api.mistral.ai/v1/chat/completions')
+    const headers = init!.headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer id-token')
+    expect(headers['x-external-organization-id']).toBe('org-1')
+    expect(headers['x-external-workspace-id']).toBe('ws-1')
+    const body = JSON.parse(String(init!.body)) as Record<string, unknown>
+    expect(body.model).toBe('glm-5.3')
+    expect(body.reasoning_effort).toBe('high')
+  })
+
   it('sends Gemini turns to Google’s OpenAI-compatibility endpoint', async () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
@@ -204,6 +253,24 @@ describe('the request', () => {
     const [url, init] = fetchSpy.mock.calls[0]!
     expect(String(url)).toBe('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions')
     expect((init!.headers as Record<string, string>).Authorization).toBe('Bearer AIzaKey')
+  })
+
+  it('sends DeepSeek and Kimi turns to their own fixed endpoints', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] })))
+    await runChatCompletionsTurn(deepseekConfig('sk-deep', 'deepseek-flash', true), req)
+    await runChatCompletionsTurn(kimiConfig('sk-kimi', 'kimi-k3.1-pro', true), req)
+    const [[deepUrl, deepInit], [kimiUrl, kimiInit]] = fetchSpy.mock.calls as [
+      [string, RequestInit],
+      [string, RequestInit],
+    ]
+    expect(String(deepUrl)).toBe('https://api.deepseek.com/chat/completions')
+    expect((deepInit.headers as Record<string, string>).Authorization).toBe('Bearer sk-deep')
+    expect(String(kimiUrl)).toBe('https://api.moonshot.ai/v1/chat/completions')
+    expect((kimiInit.headers as Record<string, string>).Authorization).toBe('Bearer sk-kimi')
+    /* Kimi refuses a temperature other than its own; the transport sends none */
+    expect(JSON.parse(String(kimiInit.body))).not.toHaveProperty('temperature')
   })
 
   it('classifies a 401 as a dead credential and a missing model as unavailable', async () => {
@@ -217,4 +284,167 @@ describe('the request', () => {
       ModelUnavailableError,
     )
   })
+})
+
+describe('reasoning_content', () => {
+  const reasoned = {
+    choices: [
+      {
+        finish_reason: 'tool_calls',
+        message: {
+          content: null,
+          reasoning_content: 'A hero needs a headline first.',
+          tool_calls: [{ id: 'call_1', function: { name: 'create_frame', arguments: '{"name":"Hero"}' } }],
+        },
+      },
+    ],
+  }
+
+  it('keeps the reasoning as a thinking block ahead of the call', () => {
+    const result = fromCompletion(reasoned, 'DeepSeek')
+    expect(result.stop_reason).toBe('tool_use')
+    expect(result.content[0]).toEqual({ type: 'thinking', thinking: 'A hero needs a headline first.', signature: '' })
+    expect(result.content[1]).toMatchObject({ type: 'tool_use', id: 'call_1' })
+  })
+
+  it('sends it back only where the provider asks for it', () => {
+    const history: Anthropic.MessageParam[] = [
+      { role: 'user', content: 'make a hero' },
+      { role: 'assistant', content: fromCompletion(reasoned, 'Kimi').content },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'created' }] },
+    ]
+    expect(toMessages('sys', history, true, true)[2]).toMatchObject({
+      role: 'assistant',
+      content: null,
+      reasoning_content: 'A hero needs a headline first.',
+      tool_calls: [{ id: 'call_1' }],
+    })
+    expect(toMessages('sys', history, true)[2]).not.toHaveProperty('reasoning_content')
+  })
+
+  it('round-trips the reasoning through a DeepSeek run', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () => new Response(JSON.stringify(reasoned)))
+      .mockImplementationOnce(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'Done' } }] })))
+    const config = deepseekConfig('sk-deep', 'deepseek-flash', true)
+    const messages: Anthropic.MessageParam[] = [{ role: 'user', content: 'make a hero' }]
+    const first = await runChatCompletionsTurn(config, { system: 'sys', tools: [TOOL], messages, maxTokens: 16000 })
+    messages.push({ role: 'assistant', content: first.content })
+    messages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'created' }] })
+    await runChatCompletionsTurn(config, { system: 'sys', tools: [TOOL], messages, maxTokens: 16000 })
+    const second = JSON.parse(String(fetchSpy.mock.calls[1]![1]!.body)) as { messages: Record<string, unknown>[] }
+    expect(second.messages[2]).toMatchObject({ role: 'assistant', reasoning_content: 'A hero needs a headline first.' })
+  })
+
+  it('still fails a response that only thought', () => {
+    expect(() => fromCompletion({ choices: [{ message: { reasoning_content: 'hmm' } }] }, 'Kimi')).toThrow(
+      /empty response/,
+    )
+  })
+})
+
+describe('Gemini thought signatures', () => {
+  /* the shape gemini-4-hydrogen returns for parallel calls: only the first
+     carries the signature, which the next request must send back on it */
+  const signed = {
+    choices: [
+      {
+        finish_reason: 'tool_calls',
+        message: {
+          role: 'assistant',
+          tool_calls: [
+            {
+              id: 'call_1',
+              type: 'function',
+              function: { name: 'set_status', arguments: '{"status":"Designing"}' },
+              extra_content: { google: { thought_signature: 'Es0ECsoEAWkU' } },
+            },
+            { id: 'call_2', type: 'function', function: { name: 'create_frame', arguments: '{"name":"Hero"}' } },
+          ],
+        },
+      },
+    ],
+  }
+
+  it('sends each call back with the extra_content it came with', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () => new Response(JSON.stringify(signed)))
+      .mockImplementationOnce(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'Done' } }] })))
+    const config = geminiConfig('AIzaKey', 'gemini-4-hydrogen', true)
+    const messages: Anthropic.MessageParam[] = [{ role: 'user', content: 'make a hero' }]
+    const first = await runChatCompletionsTurn(config, { system: 'sys', tools: [TOOL], messages, maxTokens: 16000 })
+    messages.push({ role: 'assistant', content: first.content })
+    messages.push({
+      role: 'user',
+      content: [
+        { type: 'tool_result', tool_use_id: 'call_1', content: 'ok' },
+        { type: 'tool_result', tool_use_id: 'call_2', content: 'created' },
+      ],
+    })
+    await runChatCompletionsTurn(config, { system: 'sys', tools: [TOOL], messages, maxTokens: 16000 })
+    const second = JSON.parse(String(fetchSpy.mock.calls[1]![1]!.body)) as {
+      messages: { tool_calls?: Record<string, unknown>[] }[]
+    }
+    const [signedCall, plainCall] = second.messages[2]!.tool_calls!
+    expect(signedCall).toEqual({
+      id: 'call_1',
+      type: 'function',
+      function: { name: 'set_status', arguments: '{"status":"Designing"}' },
+      extra_content: { google: { thought_signature: 'Es0ECsoEAWkU' } },
+    })
+    expect(plainCall).not.toHaveProperty('extra_content')
+  })
+})
+
+it('replays native Mistral thinking chunks and signatures on the next tool turn', async () => {
+  const native = [
+    {
+      type: 'thinking',
+      thinking: [
+        { type: 'text', text: 'Consider the layout' },
+        { type: 'reference', reference_ids: [1] },
+      ],
+      signature: 'opaque-signature',
+      closed: true,
+    },
+    { type: 'text', text: 'I will inspect it.' },
+  ]
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'tool_calls',
+              message: {
+                content: native,
+                tool_calls: [{ id: 'toolu_1', type: 'function', function: { name: 'screenshot', arguments: '{}' } }],
+              },
+            },
+          ],
+        }),
+      ),
+    )
+    .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: 'Done' } }] })))
+  const config = lechatConfig('id', 'org', 'ws', 'mistral-large-4-0', true, 'high')
+  const first = await runChatCompletionsTurn(config, {
+    system: 'sys',
+    tools: [TOOL],
+    messages: [{ role: 'user', content: 'inspect' }],
+    maxTokens: 1024,
+  })
+  expect(first.content[0]).toMatchObject({ type: 'thinking', thinking: 'Consider the layout' })
+  await runChatCompletionsTurn(config, {
+    system: 'sys',
+    tools: [TOOL],
+    messages: [{ role: 'assistant', content: first.content }, toolResultWithImage()],
+    maxTokens: 1024,
+  })
+  const sent = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))
+  expect(sent.messages[1].content).toEqual(native)
+  expect(sent.messages[1].tool_calls[0].id).toBe('toolu_1')
+  expect(sent.messages[1]).not.toHaveProperty('reasoning_content')
 })

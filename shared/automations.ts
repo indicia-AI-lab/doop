@@ -1,11 +1,20 @@
-import { normalizePipeline } from './agents.ts'
+import { AGENT_ROLES, DEFAULT_ROLE_ID, normalizePipeline, roleById, type Roster } from './agents.ts'
+import { isAgentHandle } from './customAgents.ts'
 import type { FrameApproval } from './types.ts'
+import { approvalCategory, frameStatusOf, isReopened, type FrameStatus } from './frameStatuses.ts'
 
 /** Scheduled or approval-triggered workflows. Every step names a canvas;
  * approval workflows use the watched canvas and carry only the signed-off sources.
  * Design tasks finish before the following step starts. */
 
-export type ScheduleKind = 'daily' | 'weekdays' | 'weekly'
+/** The `queuedBy` an automation's agent step puts on its board card: how a run tells work an
+ *  automation queued from work a person asked for. */
+export const automationQueuedBy = (name: string): string => `Automation · ${name}`
+
+export const isAutomationCard = (card: { queuedBy?: string }): boolean =>
+  card.queuedBy?.startsWith(automationQueuedBy('')) ?? false
+
+type ScheduleKind = 'daily' | 'weekdays' | 'weekly'
 
 export interface Schedule {
   kind: ScheduleKind
@@ -30,7 +39,20 @@ export interface PullStep {
   canvasId: string
 }
 
-export type AutomationTrigger = { type: 'schedule' } | { type: 'approval'; canvasId: string }
+/** `approval` fires when a frame on the canvas enters a status: one of
+ *  `statusIds` (shared/frameStatuses.ts), or any approved status when unset. */
+export type AutomationTrigger = { type: 'schedule' } | { type: 'approval'; canvasId: string; statusIds?: string[] }
+
+/** Does a frame's status fire an approval trigger? */
+export function triggerMatchesStatus(
+  trigger: Extract<AutomationTrigger, { type: 'approval' }>,
+  approval: FrameApproval | null | undefined,
+  statuses: readonly FrameStatus[],
+): boolean {
+  if (!approval || isReopened(approval)) return false
+  if (trigger.statusIds?.length) return trigger.statusIds.includes(frameStatusOf(approval, statuses).id)
+  return approvalCategory(approval) === 'approved'
+}
 
 export interface SlackStep {
   id: string
@@ -81,7 +103,7 @@ export interface AutomationRunState {
   dispatching?: boolean
 }
 
-export type RunStatus = 'running' | 'ok' | 'failed'
+type RunStatus = 'running' | 'ok' | 'failed'
 
 export interface AutomationRun {
   id: string
@@ -111,21 +133,26 @@ export interface Automation {
   updatedAt: number
 }
 
-export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const
-export const WEEKDAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const
+const WEEKDAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
 
 export const MAX_STEPS = 6
 export const MAX_NAME = 80
 export const MAX_PROMPT = 4_000
 
-export const DEFAULT_SCHEDULE: Schedule = { kind: 'weekly', weekday: 1, hour: 9, minute: 0, tz: 'UTC' }
+const DEFAULT_SCHEDULE: Schedule = { kind: 'weekly', weekday: 1, hour: 9, minute: 0, tz: 'UTC' }
 
 export function normalizeTrigger(raw: unknown): AutomationTrigger | string {
   if (raw === undefined) return { type: 'schedule' }
   if (!raw || typeof raw !== 'object') return 'Choose a schedule or approval trigger'
   const r = raw as Record<string, unknown>
   if (r.type === 'schedule') return { type: 'schedule' }
-  if (r.type === 'approval' && typeof r.canvasId === 'string') return { type: 'approval', canvasId: r.canvasId.trim() }
+  if (r.type === 'approval' && typeof r.canvasId === 'string') {
+    const statusIds = Array.isArray(r.statusIds)
+      ? [...new Set(r.statusIds.filter((id): id is string => typeof id === 'string' && !!id.trim()))].slice(0, 20)
+      : []
+    return { type: 'approval', canvasId: r.canvasId.trim(), ...(statusIds.length ? { statusIds } : {}) }
+  }
   return 'Choose a schedule or approval trigger'
 }
 
@@ -136,7 +163,7 @@ function pad(n: number): string {
   return String(n).padStart(2, '0')
 }
 
-export function isValidTimeZone(tz: string): boolean {
+function isValidTimeZone(tz: string): boolean {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: tz })
     return true
@@ -201,7 +228,7 @@ function offsetAt(at: number, tz: string): number {
 /** The instant a wall-clock time in `tz` happens. Around a DST jump a
  *  nonexistent time resolves to the instant an hour later; an ambiguous one
  *  to its first occurrence. */
-export function zonedTime(tz: string, year: number, month: number, day: number, hour: number, minute: number): number {
+function zonedTime(tz: string, year: number, month: number, day: number, hour: number, minute: number): number {
   const guess = Date.UTC(year, month - 1, day, hour, minute)
   const offset = offsetAt(guess, tz)
   const result = guess - offset
@@ -238,7 +265,7 @@ export function nextRunAt(schedule: Schedule, after: number): number {
 }
 
 /** The clock as the viewer's locale shows it; falls back to 24h where Intl is missing. */
-export function clockTime(hour: number, minute: number): string {
+function clockTime(hour: number, minute: number): string {
   try {
     return new Date(2000, 0, 1, hour, minute).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
   } catch {
@@ -251,14 +278,6 @@ export function describeSchedule(s: Schedule): string {
   if (s.kind === 'daily') return `Every day at ${time}`
   if (s.kind === 'weekdays') return `Weekdays at ${time}`
   return `Every ${WEEKDAYS[s.weekday] ?? 'Monday'} at ${time}`
-}
-
-/** "Mon 09:00" — the short form for list rows */
-export function shortSchedule(s: Schedule): string {
-  const time = clockTime(s.hour, s.minute)
-  if (s.kind === 'daily') return `Daily ${time}`
-  if (s.kind === 'weekdays') return `Weekdays ${time}`
-  return `${WEEKDAYS_SHORT[s.weekday] ?? 'Mon'} ${time}`
 }
 
 /* ------------------------------------------------------------------ */
@@ -281,6 +300,25 @@ export function normalizeSchedule(raw: unknown): Schedule {
     minute: asInt(r.minute, 0, 59, DEFAULT_SCHEDULE.minute),
     tz,
   }
+}
+
+/** how many ids a step keeps for the server to choose from */
+const MAX_ROLE_CANDIDATES = 8
+
+function stepRoles(roles: unknown): string[] {
+  const ids = Array.isArray(roles) ? roles.filter((r): r is string => typeof r === 'string') : []
+  const candidates = ids.filter((id, i) => ids.indexOf(id) === i && (roleById(id, AGENT_ROLES) || isAgentHandle(id)))
+  return candidates.length > 0 ? candidates.slice(0, MAX_ROLE_CANDIDATES) : [DEFAULT_ROLE_ID]
+}
+
+/** One agent per task: the first of a step's candidate ids the step's canvas
+ *  has (built-in or custom) wins, else the default agent. */
+export function narrowStepRoles(steps: Step[], rosterOf: (canvasId: string) => Roster): Step[] {
+  return steps.map((step) =>
+    step.type === 'agent'
+      ? { ...step, roles: normalizePipeline(step.roles, rosterOf(step.canvasId)).slice(0, 1) }
+      : step,
+  )
 }
 
 function stepId(raw: unknown, index: number): string {
@@ -329,8 +367,11 @@ export function normalizeSteps(raw: unknown): Step[] | string {
         type: 'agent',
         title: typeof s.title === 'string' ? s.title.trim().slice(0, MAX_NAME) : '',
         prompt: typeof s.prompt === 'string' ? s.prompt.trim().slice(0, MAX_PROMPT) : '',
-        /* one agent per task — the first real role wins */
-        roles: normalizePipeline(s.roles).slice(0, 1),
+        /* the ids that could name an agent, in order: built-in ones, and ones
+           shaped like a custom handle, which only the step's canvas can tell
+           from junk. The server narrows this to the one real agent on save
+           (`narrowStepRoles`) and checks it again when the step runs */
+        roles: stepRoles(s.roles),
         canvasId,
       })
     }
@@ -360,7 +401,7 @@ export function incompleteReason(steps: Step[], trigger?: AutomationTrigger): st
 /* ------------------------------------------------------------------ */
 /* Examples                                                            */
 
-export type ExampleStep =
+type ExampleStep =
   | Omit<PullStep, 'id' | 'canvasId'>
   | Omit<AgentStep, 'id' | 'canvasId'>
   | Omit<SlackStep, 'id' | 'canvasId'>
@@ -426,7 +467,7 @@ export const AUTOMATION_EXAMPLES: AutomationExample[] = [
         type: 'agent',
         title: 'Make variants',
         prompt:
-          'For every ad creative pulled in today, make five variants as new frames next to it: a stronger headline, a different visual hierarchy, a bolder colour treatment, a shorter copy version, and one that leads with social proof. Keep the brand intact.',
+          'For every ad creative pulled in today, make five variants as new frames next to it: a stronger headline, a different visual hierarchy, a bolder color treatment, a shorter copy version, and one that leads with social proof. Keep the brand intact.',
         roles: ['doop'],
       },
     ],
@@ -492,7 +533,3 @@ export const AUTOMATION_EXAMPLES: AutomationExample[] = [
     ],
   },
 ]
-
-export function exampleById(id: string): AutomationExample | undefined {
-  return AUTOMATION_EXAMPLES.find((e) => e.id === id)
-}

@@ -21,6 +21,8 @@ import {
   MAX_IMPORT_CSS_BYTES,
   MAX_IMPORT_CSS_FETCH_BYTES,
 } from './limits.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { placeInHead } from '../shared/htmlSlots.ts'
 
 /**
  * Website importer: discover a bounded set of same-site pages, or acquire one
@@ -265,7 +267,7 @@ async function sitemapPages(site: URL): Promise<string[]> {
   return pages
 }
 
-export interface DiscoveredPage {
+interface DiscoveredPage {
   url: string
   title: string
 }
@@ -381,7 +383,7 @@ export interface ImportedPageResult {
 
 /** Capture several pages without opening an unbounded number of Chromium tabs. */
 export async function importSitePages(rawUrls: string[], concurrency = 3): Promise<ImportedPageResult[]> {
-  const results = new Array<ImportedPageResult>(rawUrls.length)
+  const results = Array.from<ImportedPageResult>({ length: rawUrls.length })
   let cursor = 0
   async function worker() {
     for (;;) {
@@ -454,7 +456,7 @@ async function fetchCss(sheetUrl: string, budget: number, depth = 0): Promise<Ca
     if (!child.ok) return child
     /* Inline the import rather than leave it active in the snapshot for a
        later browser to fetch. */
-    css = css.replace(m[0], child.css)
+    css = css.replace(m[0], () => child.css)
     if (Buffer.byteLength(css) > budget) return OVERSIZED
   }
   /* relative url(...) inside the sheet must resolve against the SHEET's URL,
@@ -510,6 +512,12 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
   else await assertPublicNetworkUrl(requestedUrl)
   const isolated = await openIsolatedPage()
   const { page } = isolated
+  let captureOpen = true
+  const releaseCapture = async () => {
+    if (!captureOpen) return
+    captureOpen = false
+    await isolated.close()
+  }
   try {
     await guardPublicPageRequests(page)
     await page.setViewport({ width: VIEWPORT_WIDTH, height: 900 })
@@ -645,15 +653,17 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
       `<meta name="${IMPORT_SOURCE_META}" content="${encodeURIComponent(requestedUrl.href)}">` +
       `<meta http-equiv="Content-Security-Policy" content="${IMPORT_CSP}">` +
       `<base href="${documentBase.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">` +
-      (css.trim() ? `<style data-doop-import>\n${css.replace(/<\/style/gi, '<\\/style')}\n</style>` : '')
-    const headMatch = html.match(/<head[^>]*>/i)
-    if (headMatch) html = html.replace(headMatch[0], headMatch[0] + inject)
-    else html = inject + html
+      (css.trim() ? `<style ${DOOP_ATTR.import}>\n${css.replace(/<\/style/gi, '<\\/style')}\n</style>` : '')
+    html = placeInHead(html, inject)
     html = '<!doctype html>\n' + html
 
     if (Buffer.byteLength(html) > MAX_FRAME_HTML_BYTES) {
       throw new WebsiteCaptureUnavailableError('The captured webpage is too large to import safely')
     }
+
+    /* the capture is done: give its render slot back before the preview asks
+       for one, or a one-slot renderer waits on itself */
+    await releaseCapture()
 
     let preview: ImportedPage['preview']
     let renderedHeight = snap.height
@@ -703,11 +713,15 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
         }
         renderedHeight = Math.min(Math.max(info.pageHeight, 400), MAX_HEIGHT)
         const shotHeight = Math.min(Math.max(info.pageHeight, 400), MAX_PREVIEW_HEIGHT)
-        const screenshot = (await previewPage.screenshot({
-          type: 'jpeg',
-          quality: 80,
-          clip: { x: 0, y: 0, width: VIEWPORT_WIDTH, height: shotHeight },
-        })) as Buffer
+        /* Puppeteer hands back a Uint8Array, whose toString ignores 'base64'
+           and joins the bytes with commas: callers need a real Buffer. */
+        const screenshot = Buffer.from(
+          await previewPage.screenshot({
+            type: 'jpeg',
+            quality: 80,
+            clip: { x: 0, y: 0, width: VIEWPORT_WIDTH, height: shotHeight },
+          }),
+        )
         preview = {
           screenshot,
           finalUrl,
@@ -736,6 +750,6 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
     if (error instanceof WebsiteCaptureUnavailableError) throw error
     throw new WebsiteCaptureUnavailableError('Doop could not finish rendering the webpage HTML')
   } finally {
-    await isolated.close()
+    await releaseCapture()
   }
 }

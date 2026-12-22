@@ -1,0 +1,9 @@
+# Upstream v0.19.0: test values, a public OAuth client id line and a model name. No secrets.
+f2dfee079634b19773ddf2d06b5e607d66d67c87:.env.example:generic-api-key:574
+f2dfee079634b19773ddf2d06b5e607d66d67c87:tests/providerKeyAccounts.server.test.ts:generic-api-key:69
+e2da6831e218b66e92f33fe56b4395773e317175:tests/authIpResolution.test.ts:generic-api-key:33
+b1b278afcee8e65c986bca2fdbfc643c938f54b8:shared/modelMenu.ts:generic-api-key:241
+f4278e29d5a36a357dc9e8851a96297d30e12f23:tests/providerKeyAccounts.test.ts:generic-api-key:66
+f4278e29d5a36a357dc9e8851a96297d30e12f23:tests/providerKeyAccounts.test.ts:generic-api-key:67
+f4278e29d5a36a357dc9e8851a96297d30e12f23:tests/rosterRouting.test.ts:generic-api-key:93
+62ee341b2404f07066818c1cf8c6f242f30a8f36:tests/imageGen.test.ts:generic-api-key:151
