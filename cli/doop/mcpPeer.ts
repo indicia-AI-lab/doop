@@ -33,6 +33,8 @@ const HELLO = {
 }
 
 function overStdio(command: string, what: string): { send: Send; close: () => void } {
+  // The command is the one the person typed for their own machine; it needs a shell to parse.
+  // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true
   const child: ChildProcessWithoutNullStreams = spawn(command, { shell: true, stdio: ['pipe', 'pipe', 'pipe'] })
   const waiting = new Map<number, { resolve: (answer: Answer) => void; reject: (error: Error) => void }>()
   let stderr = ''

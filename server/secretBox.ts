@@ -60,7 +60,7 @@ export function open(stored: string): string {
   if (!key) throw new Error(`stored secret was sealed with key "${id}", which SECRETS_ENCRYPTION_KEYS does not list`)
   const body = Buffer.from(stored.slice(PREFIX.length + (id?.length ?? 0) + 1), 'base64url')
   if (body.length < IV_BYTES + TAG_BYTES) throw new Error('stored secret is truncated')
-  const decipher = createDecipheriv('aes-256-gcm', key.key, body.subarray(0, IV_BYTES))
+  const decipher = createDecipheriv('aes-256-gcm', key.key, body.subarray(0, IV_BYTES), { authTagLength: TAG_BYTES })
   decipher.setAuthTag(body.subarray(body.length - TAG_BYTES))
   return Buffer.concat([decipher.update(body.subarray(IV_BYTES, body.length - TAG_BYTES)), decipher.final()]).toString(
     'utf8',

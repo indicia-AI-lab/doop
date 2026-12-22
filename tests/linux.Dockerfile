@@ -24,7 +24,9 @@ RUN set -e; \
     else echo /usr/bin/chromium > /opt/chrome-path; fi; \
     "$(cat /opt/chrome-path)" --version
 COPY . .
+RUN chown -R node:node /work
+USER node
 
-# root in a container has no user namespaces for Chromium's sandbox
+# a container has no user namespaces for Chromium's sandbox
 ENV CI=true CHROME_NO_SANDBOX=1
 ENTRYPOINT ["sh", "-c", "CHROME_PATH=$(cat /opt/chrome-path) exec bun run test -- \"$@\"", "test"]
