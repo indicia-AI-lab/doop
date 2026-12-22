@@ -1,35 +1,5 @@
 # OSV-uitzonderingen voor de Indicia-fork van Doop. Elke regel heeft een reden en een vervaldatum.
-# Controleer ze bij elke upstream-update; zie ook .trivyignore.
-
-# better-auth 1.6.26: alle fixes zitten pas in 1.7.x, en 1.7 schrapt de mcp-plugin die Doop
-# voor de MCP-login gebruikt (port nodig). Besluit Hari 2026-11-04 (.trivyignore), voor OSV
-# overgenomen 2026-11-06.
-[[IgnoredVulns]]
-id = "GHSA-965c-763c-88jm"
-ignoreUntil = 2027-02-06
-reason = "better-auth: vereist de Magic Link-plugin, die Doop niet gebruikt. Fix alleen in 1.7.7 (port van de mcp-plugin nodig). Besluit Hari 2026-11-04."
-
-[[IgnoredVulns]]
-id = "GHSA-q84f-53jg-9ppm"
-ignoreUntil = 2027-02-06
-reason = "better-auth: vereist de device authorization-plugin, die Doop niet gebruikt. Fix alleen in 1.7.x. Besluit Hari 2026-11-04."
-
-[[IgnoredVulns]]
-id = "GHSA-r4xp-prcw-77qf"
-ignoreUntil = 2027-02-06
-reason = "better-auth: vereist de OAuth Proxy-plugin, die Doop niet gebruikt. Fix alleen in 1.7.7. Besluit Hari 2026-11-04."
-
-[[IgnoredVulns]]
-id = "GHSA-44jh-23m7-hpcf"
-ignoreUntil = 2027-02-06
-reason = "better-auth drizzle/kysely-adapter: race in rate limiting met database-opslag. Doop gebruikt de standaard in-memory rate-limit-opslag. Fix alleen in 1.7.x."
-
-# zod 3: fix alleen in zod 4.6.6+. Doop gebruikt zod 3 zelf (21 bestanden) en via puppeteer/chromium-bidi;
-# een override naar een andere major crashte het image eerder. Migratie naar zod 4 volgt in een aparte PR.
-[[IgnoredVulns]]
-id = "GHSA-mrhx-c7xc-m3w5"
-ignoreUntil = 2027-02-06
-reason = "zod 3.25.76: fix alleen in zod 4 (major). Doop-code migreert in een aparte PR; geen override (crashte eerder bij opstarten)."
+# Controleer ze bij elke upstream-update.
 
 # Alleen dev (eslint, ts-morph via shadcn, Storybook-docgen); niet in het productie-image.
 [[IgnoredVulns]]
@@ -168,3 +138,50 @@ reason = "serde_json 1.0.151 (desktop en iOS): fix in 1.0.156. Alleen in de desk
 id = "RUSTSEC-2026-0592"
 ignoreUntil = 2027-02-26
 reason = "url 2.5.8 (desktop en iOS): fix in 2.5.9. Alleen in de desktop-/iOS-app van upstream, die Indicia niet bouwt of levert. Niet in het server-image."
+
+# Desktop-app (Chromium-variant en desktop/bun.lock), nieuw sinds v0.19.0. Indicia bouwt die niet.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0057"
+ignoreUntil = 2027-03-22
+reason = "Alleen in de desktop-app van upstream; Indicia bouwt en levert alleen het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0097"
+ignoreUntil = 2027-03-22
+reason = "Alleen in de desktop-app van upstream; Indicia bouwt en levert alleen het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0367"
+ignoreUntil = 2027-03-22
+reason = "Alleen in de desktop-app van upstream; Indicia bouwt en levert alleen het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0368"
+ignoreUntil = 2027-03-22
+reason = "Alleen in de desktop-app van upstream; Indicia bouwt en levert alleen het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0369"
+ignoreUntil = 2027-03-22
+reason = "Alleen in de desktop-app van upstream; Indicia bouwt en levert alleen het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0429"
+ignoreUntil = 2027-03-22
+reason = "Alleen in de desktop-app van upstream; Indicia bouwt en levert alleen het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0545"
+ignoreUntil = 2027-03-22
+reason = "Alleen in de desktop-app van upstream; Indicia bouwt en levert alleen het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0548"
+ignoreUntil = 2027-03-22
+reason = "Alleen in de desktop-app van upstream; Indicia bouwt en levert alleen het server-image."
+
+[[IgnoredVulns]]
+id = "GHSA-rwwr-mcmf-whxp"
+ignoreUntil = 2027-03-22
+reason = "Alleen in de desktop-app van upstream; Indicia bouwt en levert alleen het server-image."
