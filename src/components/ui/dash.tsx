@@ -4,8 +4,11 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 import { navigate } from '@/lib/navigate'
 import { useRailDrawer } from '@/lib/railDrawer'
+import { useRailSections } from '@/lib/railSections'
+import { useT } from '@/lib/i18n'
 import { Logo } from '../Logo'
 import { IconButton } from './icon-button'
+import { Pressable } from './pressable'
 import { ChevronDownIcon, PanelLeftIcon } from './icons'
 import { Wordmark } from './wordmark'
 
@@ -60,13 +63,18 @@ function DashSidebarBrand({
   children,
   ...props
 }: React.ComponentProps<'div'> & { onHome?: () => void }) {
+  const t = useT()
   return (
     <div
       data-slot="dash-sidebar-brand"
       className={cn('mb-2.5 flex h-[30px] flex-none items-center gap-2 px-1.5', className)}
       {...props}
     >
-      <IconButton aria-label="Doop home" className="size-[26px] rounded-row hover:bg-transparent" onClick={onHome}>
+      <IconButton
+        aria-label={t('ui.doopHome')}
+        className="size-[26px] rounded-row hover:bg-transparent"
+        onClick={onHome}
+      >
         <Logo className="size-[26px] rounded-row" />
       </IconButton>
       {children}
@@ -77,11 +85,10 @@ function DashSidebarBrand({
 type DashDensity = 'default' | 'rail'
 
 /** The caption over a group in the rail: sentence case, a quiet grey. The
- *  rail density sits it tighter over the 31px rows and adds the chevron. */
+ *  rail density sits it tighter over the 31px rows. */
 function DashSectionLabel({
   density = 'default',
   className,
-  children,
   ...props
 }: React.ComponentProps<'div'> & { density?: DashDensity }) {
   return (
@@ -89,14 +96,44 @@ function DashSectionLabel({
       data-slot="dash-section-label"
       className={cn(
         'text-caption text-ink-faint [[data-rail=narrow]_&]:hidden',
-        density === 'rail' ? 'flex items-center gap-[5px] px-[11px] pb-1.5 pt-3.5' : 'px-2.5 pb-2 pt-[22px]',
+        density === 'rail' ? 'px-[11px] pb-1.5 pt-3.5' : 'px-2.5 pb-2 pt-[22px]',
         className,
       )}
       {...props}
-    >
-      {children}
-      {density === 'rail' ? <ChevronDownIcon width={11} height={11} className="text-ink-ghost" aria-hidden /> : null}
-    </div>
+    />
+  )
+}
+
+/** A group of the rail that folds away under its caption: the caption is the
+ *  toggle, its chevron turning aside while the rows are hidden. Which groups
+ *  are folded is remembered per browser by `id` (lib/railSections). */
+function DashSection({ id, label, children }: { id: string; label: React.ReactNode; children: React.ReactNode }) {
+  const open = useRailSections((s) => !s.folded.includes(id))
+  const toggle = useRailSections((s) => s.toggle)
+  return (
+    <>
+      <div data-slot="dash-section-label" className="flex px-[5px] pb-0.5 pt-2.5">
+        <Pressable
+          layout="inline"
+          focus="ring"
+          aria-expanded={open}
+          className="gap-[5px] rounded-tag px-1.5 py-1 text-caption text-ink-faint transition-colors hover:text-ink-soft"
+          onClick={() => toggle(id)}
+        >
+          {label}
+          <ChevronDownIcon
+            width={11}
+            height={11}
+            className={cn(
+              'text-ink-ghost transition-transform duration-fast motion-reduce:transition-none',
+              !open && '-rotate-90',
+            )}
+            aria-hidden
+          />
+        </Pressable>
+      </div>
+      {open ? children : null}
+    </>
   )
 }
 
@@ -211,15 +248,16 @@ function DashMain({ className, ...props }: React.ComponentProps<'section'>) {
 function DashBrand() {
   const mounted = useRailDrawer((s) => s.mounted)
   const setOpen = useRailDrawer((s) => s.setOpen)
+  const t = useT()
   if (!mounted) return null
   return (
     <span data-slot="dash-brand" className="flex items-center gap-2 md:hidden">
-      <IconButton aria-label="Show sidebar" onClick={() => setOpen(true)}>
+      <IconButton aria-label={t('ui.showSidebar')} onClick={() => setOpen(true)}>
         <PanelLeftIcon width={16} height={16} />
       </IconButton>
       <a
         href="/"
-        aria-label="Doop home"
+        aria-label={t('ui.doopHome')}
         className="rounded-control focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
         onClick={(e) => {
           e.preventDefault()
@@ -308,6 +346,7 @@ export {
   DashSidebar,
   DashSidebarBrand,
   DashSectionLabel,
+  DashSection,
   DashNavItem,
   DashMain,
   DashHeader,

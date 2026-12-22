@@ -1,14 +1,15 @@
 import { clientIntegrations } from '../integrations'
 import { useEffect, useRef, useState } from 'react'
 import type { CanvasMeta } from '../../shared/types'
+import { clearsStatus, type FrameStatus } from '../../shared/frameStatuses'
+import { StatusDot } from '../components/FrameApproval'
 import { AGENT_ROLES, roleById, roleName } from '../../shared/agents'
+import { useCanvasRoster } from '../hooks/use-roster'
 import {
   AUTOMATION_EXAMPLES,
   MAX_NAME,
   MAX_PROMPT,
   MAX_STEPS,
-  WEEKDAYS,
-  WEEKDAYS_SHORT,
   incompleteReason,
   type AgentStep,
   type AutomationTrigger,
@@ -22,7 +23,8 @@ import {
   type Step,
 } from '../../shared/automations'
 import { api, ApiError, type IntegrationsStatus } from '../lib/api'
-import { navigate } from '../App'
+import { RUN_SHORTCUT_HINT, SAVE_SHORTCUT_HINT, isRunShortcut, pressedKey } from '../lib/keys'
+import { navigate } from '../lib/navigate'
 import { posthog } from '../lib/posthog'
 import { FrameThumb } from '../components/FramePreview'
 import { BarDivider, TopBar, TopBarHome, TopBarTitle, barGhostBtn, barPrimaryBtn } from '../components/TopBar'
@@ -33,11 +35,18 @@ import {
   MetaTile,
   RunDot,
   StepChain,
+  exampleBlurb,
+  exampleName,
   formatRunTime,
+  clockText,
+  incompleteText,
+  weekdayShort,
 } from '../components/AutomateShell'
 import { RoleMark } from '../components/RoleMark'
+import { useSkillMenu } from '../components/SkillMenu'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
+import { Pressable } from '../components/ui/pressable'
 import { Textarea } from '../components/ui/textarea'
 import {
   Panel,
@@ -72,6 +81,7 @@ import {
   XIcon,
 } from '../components/ui/icons'
 import { cn } from '@/lib/utils'
+import { useT, type PlainMessageKey, type Translate } from '@/lib/i18n'
 
 /** A draft is the automation minus what the server owns. */
 type Draft = Pick<Automation, 'name' | 'schedule' | 'steps' | 'trigger'>
@@ -202,6 +212,7 @@ function usePan() {
  * canvas — the canvas is where the work lands, not a step of its own.
  */
 export function AutomationEditor({ automationId }: { automationId: string }) {
+  const t = useT()
   const [automation, setAutomation] = useState<Automation | null>(null)
   const [missing, setMissing] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -262,24 +273,14 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
       posthog.capture('automation_saved', { steps: saved.steps.length })
       return saved
     } catch (err) {
-      showToast(err instanceof ApiError && typeof err.body.error === 'string' ? err.body.error : 'Couldn’t save')
+      showToast(
+        err instanceof ApiError && typeof err.body.error === 'string' ? err.body.error : t('automations.saveFailed'),
+      )
       return undefined
     } finally {
       setSaving(false)
     }
   }
-
-  /* ⌘S saves — the editor is a form people will expect it from */
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 's' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault()
-        void save()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
 
   /* the name saves on its own, like a canvas rename — it is not part of the
      draft people expect to confirm with Save */
@@ -291,7 +292,7 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
       setAutomation((cur) => (cur ? { ...cur, name: saved.name, updatedAt: saved.updatedAt } : cur))
     } catch (err) {
       console.error(err)
-      showToast('Couldn’t rename')
+      showToast(t('automations.renameFailed'))
     }
   }
 
@@ -303,7 +304,7 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
     } catch (err) {
       console.error(err)
       setAutomation(automation)
-      showToast('Couldn’t save')
+      showToast(t('automations.saveFailed'))
     }
   }
 
@@ -317,7 +318,9 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
       posthog.capture('automation_run_now', { status: run.status })
       setAutomation({ ...saved, lastRun: run })
     } catch (err) {
-      showToast(err instanceof ApiError && typeof err.body.error === 'string' ? err.body.error : 'Couldn’t run')
+      showToast(
+        err instanceof ApiError && typeof err.body.error === 'string' ? err.body.error : t('automations.runFailed'),
+      )
     } finally {
       setRunningNow(false)
     }
@@ -371,25 +374,61 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
 
   const approvalCanvasId = draft?.trigger.type === 'approval' ? draft.trigger.canvasId : undefined
   const stepCanvases = approvalCanvasId === undefined ? canvases : canvases.filter((c) => c.id === approvalCanvasId)
-  const incomplete = draft ? incompleteReason(draft.steps, draft.trigger) : undefined
+  const incompleteRaw = draft ? incompleteReason(draft.steps, draft.trigger) : undefined
+  const incomplete = incompleteRaw && incompleteText(t, incompleteRaw)
+  const canRun = Boolean(automation && automation.enabled && !incomplete && !runningNow && !saving)
+  const canRunRef = useRef(canRun)
+  const runNowRef = useRef(runNow)
+  const saveRef = useRef(save)
+
+  useEffect(() => {
+    canRunRef.current = canRun
+    runNowRef.current = runNow
+    saveRef.current = save
+  })
+
+  /* ⌘S saves, ⌘⌥↩ runs — the editor is a form people will expect them from.
+     Run works from the step fields too: the chord types nothing, and a dirty
+     draft is saved before the run starts. */
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (pressedKey(e) === 's' && (e.metaKey || e.ctrlKey) && !e.altKey) {
+        e.preventDefault()
+        void saveRef.current()
+        return
+      }
+      if (isRunShortcut(e)) {
+        e.preventDefault()
+        if (!e.repeat && canRunRef.current) void runNowRef.current()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   return (
     <div className="fixed inset-x-0 bottom-0 top-[var(--app-inset,0px)] flex flex-col">
       <TopBar>
         <div className="flex min-w-0 items-center gap-1.5 max-xs:basis-full">
-          <TopBarHome label="Automations" to="/automations" />
+          <TopBarHome label={t('rail.automations')} to="/automations" />
           <TopBarTitle
             loading={!draft}
             value={draft?.name ?? ''}
-            placeholder="Untitled automation"
+            placeholder={t('automations.untitledAutomation')}
             onCommit={(name) => void rename(name)}
           />
         </div>
         {automation && (
           <div className="ml-auto flex items-center gap-2.5">
             <span className="inline-flex items-center gap-2">
-              <span className="text-caption text-ink-soft">{automation.enabled ? 'On' : 'Off'}</span>
-              <Switch checked={automation.enabled} onCheckedChange={setEnabled} aria-label="Automation on or off" />
+              <span className="text-caption text-ink-soft">
+                {automation.enabled ? t('automations.on') : t('automations.off')}
+              </span>
+              <Switch
+                checked={automation.enabled}
+                onCheckedChange={setEnabled}
+                aria-label={t('automations.automationToggle')}
+              />
             </span>
             <BarDivider />
             <Button
@@ -397,13 +436,19 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
               className={barGhostBtn}
               disabled={runningNow || !!incomplete || !automation.enabled}
               onClick={runNow}
-              title={incomplete ? `${incomplete} first` : 'Run the automation now'}
+              title={`${incomplete ? t('automations.reasonFirst', { reason: incomplete }) : t('automations.runNowTitle')} · ${RUN_SHORTCUT_HINT}`}
             >
               <PlayIcon className="size-3.5" />
-              {runningNow ? 'Running…' : 'Run now'}
+              {runningNow ? t('automations.runningEllipsis') : t('automations.runNow')}
             </Button>
-            <Button variant="primary" className={barPrimaryBtn} disabled={!dirty || saving} onClick={() => void save()}>
-              {saving ? 'Saving…' : 'Save'}
+            <Button
+              variant="primary"
+              className={barPrimaryBtn}
+              disabled={!dirty || saving}
+              onClick={() => void save()}
+              title={`${t('common.save')} · ${SAVE_SHORTCUT_HINT}`}
+            >
+              {saving ? t('automations.saving') : t('common.save')}
             </Button>
           </div>
         )}
@@ -415,9 +460,9 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
       >
         {missing ? (
           <div className="mx-auto max-w-[360px] pt-14 text-center">
-            <p className="text-copy text-ink-soft">That automation doesn’t exist any more.</p>
+            <p className="text-copy text-ink-soft">{t('automations.missing')}</p>
             <Button variant="ghost" className="mt-3" onClick={() => navigate('/automations')}>
-              Back to automations
+              {t('automations.backToAutomations')}
             </Button>
           </div>
         ) : !draft || !automation ? (
@@ -489,35 +534,37 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
                     className="mt-5 justify-center text-body font-semibold text-ink-faint hover:bg-transparent hover:text-ink"
                     onClick={() => setAdding(true)}
                   >
-                    + Add step
+                    {t('automations.addStep')}
                   </Button>
                 )}
                 {incomplete && draft.steps.length > 0 && (
-                  <p className="mt-3 text-center text-label text-ink-faint">{incomplete} to turn it on.</p>
+                  <p className="mt-3 text-center text-label text-ink-faint">
+                    {t('automations.reasonToTurnOn', { reason: incomplete })}
+                  </p>
                 )}
               </div>
               {draft.steps.length === 0 && (
                 <aside data-pan-node className="absolute left-[calc(50%+240px)] top-14 hidden w-[260px] lg:block">
-                  <div className="mb-2 text-caption text-ink-faint">Or start from an example</div>
+                  <div className="mb-2 text-caption text-ink-faint">{t('automations.orStartFromExample')}</div>
                   {AUTOMATION_EXAMPLES.map((e) => (
-                    <button
+                    <Pressable
                       key={e.id}
-                      type="button"
-                      className="mb-1.5 flex w-full items-center gap-2 rounded-[9px] border border-line bg-surface px-2.5 py-2 text-left text-body font-semibold tracking-[-0.01em] transition-colors hover:border-ink-faint"
+                      focus="ring"
+                      className="mb-1.5 flex items-center gap-2 rounded-control border border-line bg-surface px-2.5 py-2 text-body font-semibold transition-colors hover:border-ink-faint"
                       onClick={() => applyExample(e)}
                     >
                       <StepChain steps={e.steps} size={18} joined={false} approval={e.trigger === 'approval'} />
-                      <span className="min-w-0 truncate">{e.name}</span>
+                      <span className="min-w-0 truncate">{exampleName(t, e)}</span>
                       <small className="ml-auto text-micro font-normal text-ink-faint">
                         {e.trigger === 'approval'
-                          ? 'on approval'
+                          ? t('automations.onApproval')
                           : e.schedule.kind === 'daily'
-                            ? 'daily'
+                            ? t('automations.daily')
                             : e.schedule.kind === 'weekdays'
-                              ? 'weekdays'
-                              : WEEKDAYS_SHORT[e.schedule.weekday]}
+                              ? t('automations.weekdays')
+                              : weekdayShort(e.schedule.weekday)}
                       </small>
-                    </button>
+                    </Pressable>
                   ))}
                 </aside>
               )}
@@ -534,12 +581,16 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
                   />
                 ) : (
                   <Toolbar
-                    aria-label="Runs"
+                    aria-label={t('automations.runs')}
                     orientation="vertical"
                     className="absolute right-3 top-3 z-[38] max-lg:hidden"
                   >
                     <ToolbarControl
-                      label={automation.lastRun ? `Runs · last ${formatRunTime(automation.lastRun.startedAt)}` : 'Runs'}
+                      label={
+                        automation.lastRun
+                          ? t('automations.runsLast', { time: formatRunTime(automation.lastRun.startedAt) })
+                          : t('automations.runs')
+                      }
                       onClick={() => toggleRuns(true)}
                     >
                       <PulseIcon />
@@ -579,7 +630,7 @@ function Port({ side, dashed }: { side: 'in' | 'out'; dashed?: boolean }) {
 
 /** The connector between nodes. */
 function Edge() {
-  return <div className="mx-auto h-11 w-px bg-[#b9b5ac]" aria-hidden />
+  return <div className="mx-auto h-11 w-px bg-ink-ghost" aria-hidden />
 }
 
 function pad(n: number) {
@@ -589,8 +640,19 @@ function pad(n: number) {
 /** "09:00" → the viewer's own clock format ("9:00 AM" or "09:00"). */
 function clockLabel(hhmm: string): string {
   const [h, m] = hhmm.split(':').map(Number)
-  return new Date(2000, 0, 1, h ?? 0, m ?? 0).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return clockText(h ?? 0, m ?? 0)
 }
+
+/* the day picker's options, Sunday first like Date.getDay() */
+const DAY_OPTIONS = [
+  'automations.dayOption0',
+  'automations.dayOption1',
+  'automations.dayOption2',
+  'automations.dayOption3',
+  'automations.dayOption4',
+  'automations.dayOption5',
+  'automations.dayOption6',
+] as const satisfies readonly PlainMessageKey[]
 
 /** "Every [Monday ▾] at [09:00 ▾]" */
 function WhenNode({
@@ -606,6 +668,7 @@ function WhenNode({
   onTriggerChange: (trigger: AutomationTrigger) => void
   canvases: CanvasMeta[]
 }) {
+  const t = useT()
   const dayValue =
     schedule.kind === 'daily' ? 'daily' : schedule.kind === 'weekdays' ? 'weekdays' : String(schedule.weekday)
   const time = `${pad(schedule.hour)}:${pad(schedule.minute)}`
@@ -618,35 +681,46 @@ function WhenNode({
       <Port side="out" />
       <div className="flex items-center gap-[9px]">
         {trigger.type === 'approval' ? <ApprovalTile /> : <ClockTile size={24} />}
-        <span className={kCls}>When</span>
+        <span className={kCls}>{t('automations.when')}</span>
         <Select
           value={trigger.type}
           onValueChange={(type) => onTriggerChange(type === 'approval' ? { type, canvasId: '' } : { type: 'schedule' })}
         >
-          <SelectTrigger size="sm" aria-label="Automation trigger">
+          <SelectTrigger size="sm" aria-label={t('automations.triggerLabel')}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="schedule">On a schedule</SelectItem>
-            <SelectItem value="approval">Designs are approved</SelectItem>
+            <SelectItem value="schedule">{t('automations.triggerSchedule')}</SelectItem>
+            <SelectItem value="approval">{t('automations.triggerApproval')}</SelectItem>
           </SelectContent>
         </Select>
       </div>
       {trigger.type === 'approval' ? (
         <>
           <CanvasPicker
-            word="on"
+            word={t('automations.canvasOn')}
             value={trigger.canvasId}
             canvases={canvases}
-            onChange={(canvasId) => onTriggerChange({ ...trigger, canvasId })}
+            onChange={(canvasId) => onTriggerChange({ type: 'approval', canvasId })}
           />
-          <p className="mt-2 text-caption text-ink-faint">
-            Runs when frames are marked ready for dev. Nearby approvals are grouped; generated designs stay drafts.
-          </p>
+          {trigger.canvasId && (
+            <StatusTriggerPicker
+              canvasId={trigger.canvasId}
+              value={trigger.statusIds?.[0]}
+              onChange={(statusId) =>
+                onTriggerChange({
+                  type: 'approval',
+                  canvasId: trigger.canvasId,
+                  ...(statusId ? { statusIds: [statusId] } : {}),
+                })
+              }
+            />
+          )}
+          <p className="mt-2 text-caption text-ink-faint">{t('automations.approvalHint')}</p>
         </>
       ) : (
         <div className="mt-2.5 flex items-center gap-2 text-copy">
-          <span className="text-ink-soft">Every</span>
+          <span className="text-ink-soft">{t('automations.every')}</span>
           <Select
             value={dayValue}
             onValueChange={(v) => {
@@ -654,20 +728,20 @@ function WhenNode({
               else onChange({ ...schedule, kind: 'weekly', weekday: Number(v) })
             }}
           >
-            <SelectTrigger size="sm" aria-label="Which days">
+            <SelectTrigger size="sm" aria-label={t('automations.whichDays')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {WEEKDAYS.map((d, i) => (
-                <SelectItem key={d} value={String(i)}>
-                  {d}
+              {DAY_OPTIONS.map((label, i) => (
+                <SelectItem key={label} value={String(i)}>
+                  {t(label)}
                 </SelectItem>
               ))}
-              <SelectItem value="weekdays">weekday</SelectItem>
-              <SelectItem value="daily">day</SelectItem>
+              <SelectItem value="weekdays">{t('automations.dayOptionWeekdays')}</SelectItem>
+              <SelectItem value="daily">{t('automations.dayOptionDaily')}</SelectItem>
             </SelectContent>
           </Select>
-          <span className="text-ink-soft">at</span>
+          <span className="text-ink-soft">{t('automations.at')}</span>
           <Select
             value={time}
             onValueChange={(v) => {
@@ -675,19 +749,73 @@ function WhenNode({
               onChange({ ...schedule, hour: h ?? 9, minute: m ?? 0 })
             }}
           >
-            <SelectTrigger size="sm" aria-label="Time">
+            <SelectTrigger size="sm" aria-label={t('automations.time')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {times.map((t) => (
-                <SelectItem key={t} value={t}>
-                  {clockLabel(t)}
+              {times.map((hhmm) => (
+                <SelectItem key={hhmm} value={hhmm}>
+                  {clockLabel(hhmm)}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </div>
       )}
+    </div>
+  )
+}
+
+/** "Any approved status" is no `statusIds`: Radix keeps "" for nothing chosen. */
+const ANY_APPROVED = '__approved'
+
+/** Which status an approval trigger waits for on its canvas: any approved
+ *  status (the default), or one status of the canvas's workspace. */
+function StatusTriggerPicker({
+  canvasId,
+  value,
+  onChange,
+}: {
+  canvasId: string
+  value: string | undefined
+  onChange: (statusId: string | undefined) => void
+}) {
+  const t = useT()
+  const [loaded, setLoaded] = useState<{ canvasId: string; statuses: FrameStatus[] } | null>(null)
+  useEffect(() => {
+    let live = true
+    api
+      .canvasFrameStatuses(canvasId)
+      .then(({ statuses }) => live && setLoaded({ canvasId, statuses }))
+      .catch(() => live && setLoaded({ canvasId, statuses: [] }))
+    return () => {
+      live = false
+    }
+  }, [canvasId])
+  /* moving to the first draft status records nothing, so there is no move to start a run on */
+  const statuses = (loaded?.canvasId === canvasId ? loaded.statuses : []).filter((s, _, all) => !clearsStatus(s, all))
+  /* a status the workspace has since removed still shows as picked, by its id */
+  const picked = value && !statuses.some((s) => s.id === value) ? value : undefined
+  return (
+    <div className="mt-2.5 flex items-center gap-2 text-body text-ink-soft">
+      <span>{t('automations.entersStatus')}</span>
+      <Select value={value ?? ANY_APPROVED} onValueChange={(id) => onChange(id === ANY_APPROVED ? undefined : id)}>
+        <SelectTrigger size="sm" className="min-w-0 flex-1" aria-label={t('automations.statusLabel')}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ANY_APPROVED}>{t('automations.anyApprovedStatus')}</SelectItem>
+          {statuses.map((status) => (
+            <SelectItem key={status.id} value={status.id}>
+              <span className="flex items-center gap-2">
+                <StatusDot status={status} />
+                {status.name}
+              </span>
+            </SelectItem>
+          ))}
+          {picked && <SelectItem value={picked}>{t('automations.removedStatus')}</SelectItem>}
+        </SelectContent>
+      </Select>
     </div>
   )
 }
@@ -705,27 +833,30 @@ function CanvasPicker({
   canvases: CanvasMeta[]
   onChange: (id: string) => void
 }) {
+  const t = useT()
   const current = canvases.find((c) => c.id === value)
   return (
     <div className="mt-2.5 flex items-center gap-2 text-body text-ink-soft">
       <span>{word}</span>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button
-            type="button"
+          <Pressable
+            focus="none"
             className={cn(
-              'flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-left text-copy font-semibold tracking-[-0.01em] text-ink transition-colors hover:border-ink-faint focus-visible:outline-2 focus-visible:outline-brand',
+              'flex h-8 min-w-0 flex-1 items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-copy font-semibold text-ink transition-colors hover:border-ink-faint focus-visible:ring-2 focus-visible:ring-brand',
               !current && 'font-medium text-ink-faint',
             )}
           >
             {current && <FrameThumb size="xs" frameId={current.previewFrameId} />}
-            <span className="min-w-0 flex-1 truncate">{current?.name ?? 'Choose a canvas'}</span>
+            <span className="min-w-0 flex-1 truncate">{current?.name ?? t('automations.chooseCanvas')}</span>
             <ChevronDownIcon width={12} height={12} className="flex-none text-ink-faint" />
-          </button>
+          </Pressable>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" width="lg" className="max-h-[320px] overflow-y-auto">
           {canvases.length === 0 && (
-            <DropdownMenuLabel className="text-label font-normal text-ink-faint">No canvases yet</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-label font-normal text-ink-faint">
+              {t('automations.noCanvases')}
+            </DropdownMenuLabel>
           )}
           {canvases.map((c) => (
             <DropdownMenuItem
@@ -756,10 +887,11 @@ function DeliveryNode({
   onChange: (patch: Partial<Step>) => void
   onRemove: () => void
 }) {
+  const t = useT()
   const integration = clientIntegrations.find((i) => i.id === step.type)
   const connected = !!integrations && !!integration?.isConnected(integrations)
   const [teams, setTeams] = useState<{ id: string; name: string; key: string }[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [teamsFailed, setTeamsFailed] = useState(false)
   useEffect(() => {
     if (step.type !== 'linear' || !connected) return
     let canceled = false
@@ -768,11 +900,11 @@ function DeliveryNode({
       .then((list) => {
         if (!canceled) {
           setTeams(list)
-          setError(null)
+          setTeamsFailed(false)
         }
       })
       .catch(() => {
-        if (!canceled) setError('Could not load teams. Check your Linear connection.')
+        if (!canceled) setTeamsFailed(true)
       })
     return () => {
       canceled = true
@@ -785,30 +917,28 @@ function DeliveryNode({
       <div className="flex items-center gap-2">
         <PullMark provider={step.type} />
         <span className="text-copy font-semibold">
-          {step.type === 'slack' ? 'Post to Slack' : 'Create Linear ticket'}
+          {step.type === 'slack' ? t('automations.postToSlack') : t('automations.createLinearTicket')}
         </span>
         <RemoveStep onRemove={onRemove} />
       </div>
       {integrations && !connected && (
         <Button className="mt-2" variant="solid" size="sm" onClick={() => navigate('/integrations')}>
-          Connect {integration?.name ?? step.type}
+          {t('automations.connectProvider', { name: integration?.name ?? step.type })}
         </Button>
       )}
       {step.type === 'slack' ? (
         <>
           <Input
             className="mt-2"
-            aria-label="Slack channel ID"
-            placeholder="Channel ID, e.g. C012ABCDEF"
+            aria-label={t('automations.slackChannelLabel')}
+            placeholder={t('automations.slackChannelPlaceholder')}
             value={step.channelId}
             onChange={(e) => onChange({ channelId: e.target.value.trim() })}
           />
-          <p className="mt-1 text-caption text-ink-faint">
-            Copy the ID from Slack channel details and invite @Doop to the channel.
-          </p>
+          <p className="mt-1 text-caption text-ink-faint">{t('automations.slackChannelHint')}</p>
           <Textarea
             className="mt-2"
-            aria-label="Slack message"
+            aria-label={t('automations.slackMessageLabel')}
             value={step.message}
             maxLength={MAX_PROMPT}
             onChange={(e) => onChange({ message: e.target.value })}
@@ -817,8 +947,8 @@ function DeliveryNode({
       ) : (
         <>
           <Select value={step.teamId} onValueChange={(teamId) => onChange({ teamId })}>
-            <SelectTrigger className="mt-2 w-full" size="sm" aria-label="Linear team">
-              <SelectValue placeholder="Choose a team" />
+            <SelectTrigger className="mt-2 w-full" size="sm" aria-label={t('automations.linearTeamLabel')}>
+              <SelectValue placeholder={t('automations.chooseTeam')} />
             </SelectTrigger>
             <SelectContent>
               {teams.map((team) => (
@@ -828,34 +958,32 @@ function DeliveryNode({
               ))}
             </SelectContent>
           </Select>
-          {error && (
+          {teamsFailed && (
             <p role="alert" className="mt-1 text-caption text-accent-ink">
-              {error}
+              {t('automations.loadTeamsFailed')}
             </p>
           )}
           <Input
             className="mt-2"
-            aria-label="Linear ticket title"
-            placeholder="Ticket title"
+            aria-label={t('automations.ticketTitleLabel')}
+            placeholder={t('automations.ticketTitlePlaceholder')}
             value={step.title}
             maxLength={200}
             onChange={(e) => onChange({ title: e.target.value })}
           />
           <Textarea
             className="mt-2"
-            aria-label="Linear ticket description"
-            placeholder="What needs to happen next?"
+            aria-label={t('automations.ticketDescriptionLabel')}
+            placeholder={t('automations.ticketDescriptionPlaceholder')}
             value={step.description}
             maxLength={MAX_PROMPT}
             onChange={(e) => onChange({ description: e.target.value })}
           />
         </>
       )}
-      <p className="mt-2 text-caption text-ink-faint">
-        Includes design links and results. Waits for earlier design tasks to finish.
-      </p>
+      <p className="mt-2 text-caption text-ink-faint">{t('automations.deliveryHint')}</p>
       <CanvasPicker
-        word="for"
+        word={t('automations.canvasFor')}
         value={step.canvasId}
         canvases={canvases}
         onChange={(canvasId) => onChange({ canvasId })}
@@ -865,13 +993,14 @@ function DeliveryNode({
 }
 
 function RemoveStep({ onRemove }: { onRemove: () => void }) {
+  const t = useT()
   return (
-    <Tooltip label="Remove step" side="left">
+    <Tooltip label={t('automations.removeStep')} side="left">
       <Button
         variant="bare"
         size="icon-sm"
         className="ml-auto size-6 text-ink-faint hover:text-accent-ink"
-        aria-label="Remove step"
+        aria-label={t('automations.removeStep')}
         onClick={onRemove}
       >
         <XIcon className="size-3.5" />
@@ -893,6 +1022,7 @@ function PullNode({
   onChange: (patch: Partial<PullStep>) => void
   onRemove: () => void
 }) {
+  const t = useT()
   const meta = integrations?.meta
   const accounts = meta?.accounts ?? []
   return (
@@ -902,12 +1032,12 @@ function PullNode({
       <div className="flex items-center gap-[9px]">
         <MetaTile size={24} />
         <div className="min-w-0">
-          <div className={kCls}>Pull · Meta Ads</div>
-          <div className="text-copy font-semibold tracking-[-0.012em]">Ad creatives</div>
+          <div className={kCls}>{t('automations.pullMeta')}</div>
+          <div className="text-copy font-semibold">{t('automations.adCreatives')}</div>
         </div>
         {meta && (
           <StatusLabel tone={meta.connected ? 'done' : 'muted'} className="ml-auto">
-            {meta.connected ? 'connected' : 'not connected'}
+            {meta.connected ? t('automations.connected') : t('automations.notConnected')}
           </StatusLabel>
         )}
         <RemoveStep onRemove={onRemove} />
@@ -916,17 +1046,17 @@ function PullNode({
         <div className="mt-2.5 text-body text-ink-faint">…</div>
       ) : !meta.connected ? (
         <div className="mt-2.5 flex items-center gap-3">
-          <span className="text-body text-ink-soft">Not connected yet</span>
+          <span className="text-body text-ink-soft">{t('automations.notConnectedYet')}</span>
           <Button variant="solid" size="sm" className="ml-auto h-8" onClick={() => navigate('/integrations')}>
-            Connect Meta
+            {t('automations.connectMeta')}
           </Button>
         </div>
       ) : (
         <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2.5">
           {/* an unset account is '' — Radix shows the placeholder for it */}
           <Select value={step.accountId} onValueChange={(accountId) => onChange({ accountId })}>
-            <SelectTrigger size="sm" className="w-full" aria-label="Ad account">
-              <SelectValue placeholder="Ad account" />
+            <SelectTrigger size="sm" className="w-full" aria-label={t('automations.adAccount')}>
+              <SelectValue placeholder={t('automations.adAccount')} />
             </SelectTrigger>
             <SelectContent>
               {accounts.map((a) => (
@@ -937,18 +1067,18 @@ function PullNode({
             </SelectContent>
           </Select>
           <Select value={step.filter} onValueChange={(filter) => onChange({ filter: filter as PullStep['filter'] })}>
-            <SelectTrigger size="sm" className="w-full" aria-label="Which ads">
+            <SelectTrigger size="sm" className="w-full" aria-label={t('automations.whichAds')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="active">Active ads</SelectItem>
-              <SelectItem value="all">All ads</SelectItem>
+              <SelectItem value="active">{t('automations.activeAds')}</SelectItem>
+              <SelectItem value="all">{t('automations.allAds')}</SelectItem>
             </SelectContent>
           </Select>
         </div>
       )}
       <CanvasPicker
-        word="into"
+        word={t('automations.canvasInto')}
         value={step.canvasId}
         canvases={canvases}
         onChange={(canvasId) => onChange({ canvasId })}
@@ -968,38 +1098,54 @@ function AgentNode({
   onChange: (patch: Partial<AgentStep>) => void
   onRemove: () => void
 }) {
-  /* one agent per task: a pill picks that role, nothing to un-pick */
+  const t = useT()
+  /* one agent per task: a pill picks that role, nothing to un-pick. The
+     step's canvas decides which custom agents there are */
   const roles = step.roles
+  const roster = useCanvasRoster(step.canvasId || undefined)
+  /* the step's request names skills like the composer's: the step's canvas has them */
+  const promptRef = useRef<HTMLTextAreaElement>(null)
+  const skillMenu = useSkillMenu({
+    from: step.canvasId ? { canvasId: step.canvasId } : undefined,
+    text: step.prompt,
+    setText: (prompt) => onChange({ prompt }),
+    inputRef: promptRef,
+  })
   return (
     <div data-pan-node className={nodeCls}>
       <Port side="in" />
       <Port side="out" />
       <div className="flex items-center gap-[9px]">
-        <RoleMark role={roleById(roles[0])} size={24} />
+        <RoleMark role={roleById(roles[0], roster)} size={24} />
         <div className="min-w-0 flex-1">
-          <div className={kCls}>Agent task</div>
+          <div className={kCls}>{t('automations.agentTask')}</div>
           <Input
             value={step.title}
             maxLength={MAX_NAME}
-            aria-label="Task title"
+            aria-label={t('automations.taskTitle')}
             variant="bare"
             inputSize="auto"
-            placeholder="Untitled task"
-            className="w-full text-copy font-semibold tracking-[-0.012em] md:text-copy"
+            placeholder={t('automations.untitledTask')}
+            className="w-full text-copy font-semibold md:text-copy"
             onChange={(e) => onChange({ title: e.target.value })}
           />
         </div>
         <RemoveStep onRemove={onRemove} />
       </div>
-      <Textarea
-        className="mt-2.5 min-h-[74px] w-full rounded-lg px-[11px] py-2.5 text-copy leading-[1.5] md:text-copy"
-        value={step.prompt}
-        maxLength={MAX_PROMPT}
-        placeholder="What should the agent do on this canvas?"
-        onChange={(e) => onChange({ prompt: e.target.value })}
-      />
+      <div className="relative mt-2.5">
+        {skillMenu.menu}
+        <Textarea
+          ref={promptRef}
+          className="min-h-[74px] w-full rounded-control px-[11px] py-2.5 text-copy md:text-copy"
+          value={step.prompt}
+          maxLength={MAX_PROMPT}
+          placeholder={t('automations.agentPromptPlaceholder')}
+          {...skillMenu.inputProps}
+          onKeyDown={skillMenu.onKeyDown}
+        />
+      </div>
       <div className="mt-2.5 flex flex-wrap gap-1">
-        {AGENT_ROLES.map((role) => {
+        {roster.map((role) => {
           const on = roles[0] === role.id
           return (
             <Button
@@ -1012,7 +1158,7 @@ function AgentNode({
                 'gap-1 rounded-full px-2 py-1 text-caption text-ink-soft hover:border-ink-soft hover:bg-transparent',
                 on && 'border-ink bg-ink text-paper hover:border-ink hover:bg-ink hover:text-paper',
               )}
-              title={role.blurb}
+              title={roleBlurb(t, role.id, role.blurb)}
               onClick={() => onChange({ roles: [role.id] })}
             >
               <RoleMark role={role} size={13} />
@@ -1021,9 +1167,11 @@ function AgentNode({
           )
         })}
       </div>
-      <p className="mt-2 text-caption text-ink-faint">{roleName(roles[0])} picks it up right away</p>
+      <p className="mt-2 text-caption text-ink-faint">
+        {t('automations.picksUp', { role: roleName(roles[0], roster) })}
+      </p>
       <CanvasPicker
-        word="on"
+        word={t('automations.canvasOn')}
         value={step.canvasId}
         canvases={canvases}
         onChange={(canvasId) => onChange({ canvasId })}
@@ -1035,8 +1183,9 @@ function AgentNode({
 /** The step slot: the two things a step can be, as tiles. It is the empty
  *  automation's first slot and, later, what "+ Add step" opens in place. */
 function StepPicker({ onPick, onCancel }: { onPick: (kind: string) => void; onCancel?: () => void }) {
+  const t = useT()
   const tile =
-    'flex flex-col items-start gap-2 rounded-[9px] border border-line bg-surface px-3 pb-[11px] pt-3 text-left shadow-card transition-colors hover:border-ink-faint focus-visible:outline-2 focus-visible:outline-brand'
+    'flex flex-col items-start gap-2 rounded-control border border-line bg-surface px-3 pb-[11px] pt-3 shadow-card transition-colors hover:border-ink-faint focus-visible:ring-2 focus-visible:ring-brand'
   return (
     <div
       data-pan-node
@@ -1045,13 +1194,13 @@ function StepPicker({ onPick, onCancel }: { onPick: (kind: string) => void; onCa
     >
       <Port side="in" dashed />
       <div className="flex items-center">
-        <span className="flex-1 text-center text-copy font-semibold tracking-[-0.012em]">What should run?</span>
+        <span className="flex-1 text-center text-copy font-semibold">{t('automations.whatShouldRun')}</span>
         {onCancel && (
           <Button
             variant="bare"
             size="icon-sm"
             className="absolute right-2 top-2 size-6 text-ink-faint hover:text-ink"
-            aria-label="Cancel"
+            aria-label={t('common.cancel')}
             onClick={onCancel}
           >
             <XIcon className="size-3.5" />
@@ -1060,35 +1209,35 @@ function StepPicker({ onPick, onCancel }: { onPick: (kind: string) => void; onCa
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
         {AUTOMATION_EXAMPLES.filter((e) => e.trigger === 'approval').map((e) => (
-          <button type="button" key={e.id} className={tile} onClick={() => onPick(e.id)}>
-            <RoleMark role={roleById('doop')} size={22} />
-            <b className="text-body font-medium">{e.name}</b>
-            <span className="text-caption text-ink-soft">{e.blurb}</span>
-          </button>
+          <Pressable focus="none" key={e.id} className={tile} onClick={() => onPick(e.id)}>
+            <RoleMark role={roleById('doop', AGENT_ROLES)} size={22} />
+            <b className="text-body font-medium">{exampleName(t, e)}</b>
+            <span className="text-caption text-ink-soft">{exampleBlurb(t, e)}</span>
+          </Pressable>
         ))}
         {(['linear', 'slack'] as const).map((provider) => (
-          <button type="button" key={provider} className={tile} onClick={() => onPick(provider)}>
+          <Pressable focus="none" key={provider} className={tile} onClick={() => onPick(provider)}>
             <PullMark provider={provider} size={22} />
-            <b className="text-body font-medium">{provider === 'linear' ? 'Create Linear ticket' : 'Post to Slack'}</b>
-            <span className="text-caption text-ink-soft">Share design links and results from earlier steps.</span>
-          </button>
+            <b className="text-body font-medium">
+              {provider === 'linear' ? t('automations.createLinearTicket') : t('automations.postToSlack')}
+            </b>
+            <span className="text-caption text-ink-soft">{t('automations.shareResults')}</span>
+          </Pressable>
         ))}
-        <button type="button" className={tile} autoFocus={!!onCancel} onClick={() => onPick('pull')}>
+        <Pressable focus="none" className={tile} autoFocus={!!onCancel} onClick={() => onPick('pull')}>
           <MetaTile size={22} />
-          <b className="text-body font-semibold tracking-[-0.012em]">Meta Ads</b>
-          <span className="text-caption leading-[1.45] text-ink-soft">Pull Meta ad creatives onto a canvas.</span>
-        </button>
-        <button type="button" className={tile} onClick={() => onPick('agent')}>
+          <b className="text-body font-semibold">Meta Ads</b>
+          <span className="text-caption text-ink-soft">{t('automations.metaPullBlurb')}</span>
+        </Pressable>
+        <Pressable focus="none" className={tile} onClick={() => onPick('agent')}>
           <span className="flex">
             {AGENT_ROLES.slice(0, 4).map((r, i) => (
               <RoleMark key={r.id} role={r} size={22} className={cn(i > 0 && '-ml-1.5 ring-[1.5px] ring-surface')} />
             ))}
           </span>
-          <b className="text-body font-semibold tracking-[-0.012em]">Agent task</b>
-          <span className="text-caption leading-[1.45] text-ink-soft">
-            Give Doop, UX Lead or another role a brief on a canvas.
-          </span>
-        </button>
+          <b className="text-body font-semibold">{t('automations.agentTask')}</b>
+          <span className="text-caption text-ink-soft">{t('automations.agentTaskBlurb')}</span>
+        </Pressable>
       </div>
     </div>
   )
@@ -1112,6 +1261,7 @@ function RunsPanel({
   onRunNow: () => void
   onClose: () => void
 }) {
+  const t = useT()
   const [runs, setRuns] = useState<AutomationRun[] | null>(null)
   const [more, setMore] = useState(false)
   const lastRunId = automation.lastRun?.id
@@ -1148,22 +1298,24 @@ function RunsPanel({
   }
 
   const canvasName = (id: string | null) => (id ? canvases.find((c) => c.id === id)?.name : undefined)
+  const savedIncompleteRaw = incompleteReason(automation.steps, automation.trigger)
+  const savedIncomplete = savedIncompleteRaw && incompleteText(t, savedIncompleteRaw)
 
   return (
     <Panel className="inset-y-3 right-3 w-[300px] max-lg:hidden">
       <PanelTabsRoot value="runs">
         <PanelHeader>
           <PanelTabs>
-            <PanelIconTab value="runs" icon={<PulseIcon />} title="Runs">
-              Runs
+            <PanelIconTab value="runs" icon={<PulseIcon />} title={t('automations.runs')}>
+              {t('automations.runs')}
             </PanelIconTab>
           </PanelTabs>
-          <Tooltip label="Collapse panel" side="bottom" align="end">
+          <Tooltip label={t('automations.collapsePanel')} side="bottom" align="end">
             <Button
               variant="bare"
               size="icon-sm"
               className="shrink-0 text-ink-faint hover:bg-paper-deep hover:text-ink"
-              aria-label="Collapse panel"
+              aria-label={t('automations.collapsePanel')}
               onClick={onClose}
             >
               <PanelCollapseRightIcon width={13} height={13} />
@@ -1180,7 +1332,11 @@ function RunsPanel({
                   <ClockTile size={14} className={cn(!automation.nextRunAt && 'opacity-40')} />
                 )}
                 <ListTitle className="text-ink-soft">
-                  {automation.nextRunAt && !dirty ? 'Next run' : automation.enabled ? 'Next run' : 'Paused'}
+                  {automation.nextRunAt && !dirty
+                    ? t('automations.nextRun')
+                    : automation.enabled
+                      ? t('automations.nextRun')
+                      : t('automations.pausedTitle')}
                 </ListTitle>
                 <ListMeta className="ml-auto">
                   {automation.nextRunAt && !dirty ? formatRunTime(automation.nextRunAt) : ''}
@@ -1189,11 +1345,11 @@ function RunsPanel({
               {!automation.nextRunAt && automation.enabled && (
                 <ListSummary className="whitespace-normal">
                   {dirty
-                    ? 'Save to see when it runs next.'
-                    : (incompleteReason(automation.steps, automation.trigger) ??
+                    ? t('automations.saveToSee')
+                    : (savedIncomplete ??
                       (automation.trigger.type === 'approval'
-                        ? 'Waiting for new design approvals.'
-                        : 'Not scheduled.'))}
+                        ? t('automations.waitingApprovals')
+                        : t('automations.notScheduled')))}
                 </ListSummary>
               )}
             </ListItem>
@@ -1202,16 +1358,22 @@ function RunsPanel({
                 <Skeleton shape="row" />
               </div>
             ) : runs.length === 0 ? (
-              <div className="px-4 py-3 text-xs leading-[1.5] text-ink-faint">
-                No runs yet.{' '}
+              <div className="px-4 py-3 text-label leading-normal text-ink-faint">
+                {t('automations.noRunsYet')}{' '}
                 {automation.trigger.type === 'approval'
-                  ? 'Approve designs on the selected canvas to start.'
+                  ? t('automations.noRunsApproval')
                   : automation.nextRunAt
-                    ? 'The first one is on the schedule.'
-                    : 'Finish the setup and turn it on, or run it now.'}
-                {!incompleteReason(automation.steps, automation.trigger) && (
-                  <Button variant="ghost" size="sm" className="mt-2.5 block" onClick={onRunNow}>
-                    Run now
+                    ? t('automations.noRunsScheduled')
+                    : t('automations.noRunsFinish')}
+                {!savedIncompleteRaw && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="mt-2.5 block"
+                    onClick={onRunNow}
+                    title={`${t('automations.runNowTitle')} · ${RUN_SHORTCUT_HINT}`}
+                  >
+                    {t('automations.runNow')}
                   </Button>
                 )}
               </div>
@@ -1222,47 +1384,48 @@ function RunsPanel({
                   <span className="flex items-center gap-2">
                     <RunDot status={r.status} />
                     <ListTitle>{formatRunTime(r.startedAt)}</ListTitle>
-                    <ListMeta className="ml-auto">{r.endedAt ? duration(r.endedAt - r.startedAt) : ''}</ListMeta>
+                    <ListMeta className="ml-auto">{r.endedAt ? duration(t, r.endedAt - r.startedAt) : ''}</ListMeta>
                   </span>
                   <ListSummary
                     className={cn('whitespace-normal', r.status === 'failed' && 'text-accent-ink')}
                     title={r.error ?? r.summary ?? undefined}
                   >
                     {r.status === 'running'
-                      ? 'Running…'
+                      ? t('automations.runningEllipsis')
                       : r.status === 'failed'
-                        ? (r.error ?? 'Failed')
-                        : (r.summary ?? 'Nothing new')}
+                        ? (r.error ?? t('automations.failed'))
+                        : (r.summary ?? t('automations.nothingNew'))}
                   </ListSummary>
                   {r.failure === 'reconnect' ? (
-                    <button
-                      type="button"
-                      className="self-start text-xs font-semibold text-accent-ink hover:underline"
+                    <Pressable
+                      layout="inline"
+                      focus="ring"
+                      className="self-start text-label font-semibold text-accent-ink hover:underline"
                       onClick={() => navigate('/integrations')}
                     >
-                      Reconnect Meta
-                    </button>
+                      {t('automations.reconnectMeta')}
+                    </Pressable>
                   ) : r.canvasId && r.status === 'ok' ? (
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 self-start text-xs font-semibold text-accent-ink hover:underline"
+                    <Pressable
+                      layout="inline"
+                      focus="ring"
+                      className="gap-1 self-start text-label font-semibold text-accent-ink hover:underline"
                       onClick={() => navigate(`/c/${r.canvasId}`)}
                     >
-                      Open {canvasName(r.canvasId) ?? 'canvas'}
+                      {t('automations.openCanvas', { name: canvasName(r.canvasId) ?? t('automations.canvasLower') })}
                       <ArrowRightIcon size={12} />
-                    </button>
+                    </Pressable>
                   ) : null}
                 </ListItem>
               ))
             )}
             {more && (
-              <button
-                type="button"
-                className="w-full px-4 py-2.5 text-left text-xs text-ink-soft transition-colors hover:bg-paper hover:text-ink"
+              <Pressable
+                className="px-4 py-2.5 text-label text-ink-soft transition-colors hover:bg-paper hover:text-ink"
                 onClick={older}
               >
-                Show older
-              </button>
+                {t('automations.showOlder')}
+              </Pressable>
             )}
           </PanelBody>
         </PanelTabPanel>
@@ -1271,9 +1434,24 @@ function RunsPanel({
   )
 }
 
-function duration(ms: number): string {
+function duration(t: Translate, ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000))
-  if (s < 60) return `${s}s`
+  if (s < 60) return t('automations.durationSeconds', { s })
   const m = Math.floor(s / 60)
-  return `${m}m ${s % 60}s`
+  return t('automations.durationMinutes', { m, s: s % 60 })
+}
+
+/* a role's one-liner in the app's language; the role's name is its identity */
+const ROLE_BLURB: Record<string, PlainMessageKey> = {
+  doop: 'automations.roleBlurbDoop',
+  ux: 'automations.roleBlurbUx',
+  copy: 'automations.roleBlurbCopy',
+  brand: 'automations.roleBlurbBrand',
+  a11y: 'automations.roleBlurbA11y',
+  polish: 'automations.roleBlurbPolish',
+}
+
+function roleBlurb(t: Translate, id: string, fallback: string): string {
+  const key = ROLE_BLURB[id]
+  return key ? t(key) : fallback
 }

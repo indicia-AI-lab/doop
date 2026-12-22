@@ -9,8 +9,11 @@ rather than hand-rolling primitives; it writes into `src/components/ui` per the 
 
 White system (Doop UI v2, canvas guideline `doop-ui-system`): neutral greys, no warm cream.
 
-- `--paper` `#fdfdfd` (canvas) / `--paper-deep` `#f0f0f0` (pressed or selected row fill) / `--sub`
+- `--paper` `#fdfdfd` (page ground) / `--paper-deep` `#f0f0f0` (pressed or selected row fill) / `--sub`
   `#f7f7f7` (filled field wells) - background layers.
+- `--canvas` `#f5f5f5` (`bg-canvas`) - the editor stage behind the frames, a step below white so a
+  white frame reads on it without a border (frames wear no resting edge, only a soft brand ring on
+  hover); in dark it is `--paper`.
 - `--surface` `#ffffff` - card/panel surfaces.
 - `--ink` `#111`, `--ink-soft` `#5f5e5b`, `--ink-faint` `#9c9b99`, `--ink-ghost` `#b8b8b8` - text, in
   descending emphasis (ghost: placeholders, unit letters).
@@ -30,7 +33,18 @@ White system (Doop UI v2, canvas guideline `doop-ui-system`): neutral greys, no 
   aliases). `--font-mono`: `'Geist Mono', ui-monospace, monospace` - values only (ids, sizes,
   numbers, key caps, code); the mono-uppercase caption voice is retired, captions and field labels
   are `text-caption` / `text-label` in sentence case. `--font-hero`: `'Hanken Grotesk'` Light - the
-  home greeting, and nothing else (loaded in `index.html`). There is no
+  home greeting, and nothing else. The three faces are served from Doop's origin (`src/fonts.css`,
+  the woff2 files of the `@fontsource` packages, split by `unicode-range`, `font-display: swap`),
+  never from Google Fonts, and the build preloads Inter's latin file from `index.html`
+  (`scripts/vite/fontPreload.ts`, which finds its hashed name in the bundle). Text drawn before a face
+  arrives uses `'Inter Fallback'` / `'Geist Mono Fallback'`, local Arial and Menlo / Courier New
+  scaled to the face's width and line metrics (the numbers and how they were worked out are in
+  `src/fonts.css`), so the swap does not move the layout. Every font stack lists `'Doop Keys'`
+  after its face: a 5 KB cut of the full Inter, inlined in `src/styles.css`, carrying only
+  the key symbols (⌘ ⌥ ⇧ ⌃ ⌫ ↩ ⇥ ⎋, arrows) the Google Fonts builds of Inter and Geist Mono drop, so
+  shortcut hints never fall back to the OS font's undersized glyphs; it sits before the fallback face,
+  which would otherwise draw those symbols for good. A new symbol in a hint goes
+  into its `unicode-range` and the subset (rebuild steps in `src/styles.css`). There is no
   serif: Instrument Serif was retired, and page-level headings outside the dashboard (sign-in,
   not-found, the desktop handoff) use `DashTitle` like every other page title.
 - **The scale** is named by role, as `--text-*` tokens in `src/styles.css` (each carries its line
@@ -39,6 +53,7 @@ White system (Doop UI v2, canvas guideline `doop-ui-system`): neutral greys, no 
 
   | class          | size   | used for                                                    |
   | -------------- | ------ | ----------------------------------------------------------- |
+  | `text-badge`   | 8px    | an unread count, the initial on a 16px face (set solid)     |
   | `text-micro`   | 10px   | mono captions, key caps, badges                             |
   | `text-caption` | 11px   | timestamps, counts, section labels, the line under a row    |
   | `text-label`   | 12px   | chrome labels                                               |
@@ -65,7 +80,8 @@ White system (Doop UI v2, canvas guideline `doop-ui-system`): neutral greys, no 
   (4px, badges and checkbox squares), `rounded-row` (7px, list and rail rows), `rounded-control`
   (8px, buttons and fields), `rounded-pill` (10px, chips and pills), `rounded-card` (12px, cards
   and tiles), `rounded-panel` (14px, floating panels and modals). Reach for these before a
-  `rounded-[Npx]`.
+  `rounded-[Npx]`. Marks on the canvas have their own: `rounded-pin` (a comment pin's teardrop),
+  `rounded-flag` (a cursor's name flag), `rounded-mark` (2px at any zoom) and `rounded-inherit`.
 - No borders on controls: `--shadow-ring` (`shadow-ring`, 1px ring + soft drop) for inputs, chips and
   pills, `--shadow-ring-hover` on hover, `--shadow-float` (`shadow-float`) for panels floating over
   the canvas, `--shadow-pop` for menus and toasts. `--shadow-card` / `--shadow-elevation-*` alias
@@ -79,7 +95,7 @@ White system (Doop UI v2, canvas guideline `doop-ui-system`): neutral greys, no 
   browser. `index.html` paints it before the bundle loads; `src/lib/theme.ts` owns it after that
   (`initTheme()` in `main.tsx`, `useTheme()` in components). Controls: Settings -> Appearance and
   the account menu.
-- `--success` / `--success-ink` and `--warning` / `--warning-ink` are the status colours; use
+- `--success` / `--success-ink` and `--warning` / `--warning-ink` are the status colors; use
   them (`bg-success`, `text-success-ink`) rather than literal greens. Text on an ink fill is
   `text-paper`, never `text-white`, so it flips with the theme. `text-white` is for brand and
   accent fills and for dark overlays, which stay dark in both themes.
@@ -90,21 +106,22 @@ White system (Doop UI v2, canvas guideline `doop-ui-system`): neutral greys, no 
   `storybook-static/`. Config in `.storybook/`, stories in `src/stories/` (CSF3, `*.stories.tsx`).
   It rides on the app's own `vite.config.ts`, so Tailwind, the `@` alias and the fonts need no second
   setup, and the toolbar's theme switch flips `.dark` the way `src/lib/theme.ts` does.
-- Foundations (colours, the type scale, radii, shadows, every icon) render from the live tokens;
+- Foundations (colors, the type scale, radii, shadows, every icon) render from the live tokens;
   Primitives cover `src/components/ui`; Marks is the one page every logo and avatar comes from;
   Shell shows the rail and the search palette with sample data. A new primitive is not done until it
   has a story, and a new screen starts from this catalogue rather than from a blank file.
 
 ## Component index (`src/components/ui`)
 
-Screens compose these; they do not draw their own buttons, fields, sizes, weights or colours (an
-ESLint `no-restricted-syntax` rule in `eslint.config.js` holds `src/pages/**`, `src/components/**`
+Screens compose these; they do not draw their own buttons, fields, sizes, weights or colors (a
+`no-restricted-syntax` rule in `.oxlintrc.json` holds `src/pages/**`, `src/components/**`
 and `src/integrations/**` to it, banning raw elements and `role="button"` divs, arbitrary and
 stock Tailwind type sizes and radii, `leading-[…]` / `tracking-[…]`, weights past `font-semibold`
-and hex colours; only the not-yet-migrated editor chrome, listed in `LEGACY_CHROME`, is exempt).
+and hex colors; nothing outside `src/components/ui` is exempt).
 Each has a story.
 
-- `Button` - the ring button, one black `primary` per screen (`size="bar"` is the 32px header
+- `Button` - the ring button, one black `primary` per screen (`variant="brand"` is the accent
+  fill for the one action a live signal asks for, such as unpublished library changes; `size="bar"` is the 32px header
   and toolbar action with a leading glyph: Import, New canvas; `size="inline"` is a boxless text
   action at the caption step, `bare` in a selection bar, `link` in a card or callout);
   `IconButton` - a glyph in a quiet square (sm 24px / md 32px / lg 34px, `round` for row actions,
@@ -126,6 +143,8 @@ Each has a story.
   (`ring` 30px pill, `bar` the palette's 48px top line; `size="header"` puts the ring on its own
   40px row on a phone and caps it at 320px from md) wrapping a bare Input, with a `trailing` slot
   for a `Kbd`; `Kbd` - a 20px key cap in mono micro type with an inset hairline.
+  `StepSlider` - one pick from a short ordered scale (reasoning effort): the level named above a
+  pill track filled to a round thumb, a dot per step, a native range input underneath.
 - `Card` (`tone` default/flat/raised/dashed, `shape` hero for the 18px empty-state corner),
   `SettingsCard` - one section of a settings pane (Settings, Workspace): a `Card` at the 1000px
   settings width with the section spacing, any `tone`; `CardRow` - its labelled row, whose
@@ -140,19 +159,21 @@ Each has a story.
   caption, `tone` done/muted: the "connected / not connected" line), `Progress`, `Skeleton` (`shape="tile"` takes the
   Tile's `aspect` and matches its footprint, `row` a 56px list row, `card` a 150px card),
   `CodeBlock`, `List` (`PersonRow` is one person on a line: `avatar`, `name`, `detail`,
-  `trailing`), `SelectionBar` (`count`, `total`, `actions` of `SelectionBarAction`s: the "N of M
+  `trailing`), `ChoiceList` / `ChoiceRow` (a ringed panel of rows to go to, as Settings → Doop Agent lists its connections: `icon` an `AppIcon`, `title`, `description`, a chevron unless `trailing`; the import picker's sources, a frame's export formats), `SelectionBar` (`count`, `total`, `actions` of `SelectionBarAction`s: the "N of M
   selected · Clear" line over a checklist), `Steps` / `Step` (a numbered how-to, numbered by a CSS
   counter), `Tabs` (`TabsList variant="card"` is the phone's full-width pane
   switcher), `Dash*` (the dashboard frame; on a phone `DashHeader` draws the
   brand row itself, a rail toggle plus wordmark, whenever an `AppRail` is mounted, and the rail
   opens as a left drawer that closes on any pick) - surfaces and content. The rail is built from
   the same parts: `DashSidebar variant="rail"` (borderless, `bg-sub`, 236px), `DashSidebarBrand`
-  (the Disc-D home button, with the rail's own controls as children), `DashSectionLabel
-density="rail"` (the group caption with its chevron) and `DashNavItem density="rail"` (the 31px
+  (the Disc-D home button, with the rail's own controls as children), `DashSection` (a group
+  that folds under its caption, the chevron turning aside; folded groups are kept per browser under
+  `doop-rail-sections`, `src/lib/railSections.ts`), `DashSectionLabel density="rail"` (a static group caption, no chevron) and `DashNavItem density="rail"` (the 31px
   row; `as="div"` for a static row such as an agent, `count` for a mono number, `trailing` for
   anything else). `DashHeader variant="bare"` drops the fill and the rule on the rail pages.
-  Home, Automations, Integrations, Community, Workspace and Admin all mount `AppRail`, passing
-  their own group as children; Settings draws its own rail from the same parts.
+  Home, Automations, Integrations, Community and Workspace all mount `AppRail`; Settings and Admin
+  draw their own rails from the same parts and end them on its `RailFooter` (feedback, Pro, the named
+  account row).
   `src/components/FramePreview.tsx` is the one frame-image-with-fallbacks (empty / failed, failure
   keyed per frame id) every thumbnail, card cover and gallery figure renders through. Its
   `FrameThumb` is the boxed well a row or menu item leads with (`rounded-row`, `shadow-ring`,
@@ -165,6 +186,8 @@ density="rail"` (the group caption with its chevron) and `DashNavItem density="r
   for you), and `description` on an item or radio item for the caption sub-line under its label.
   `Disclosure` (`collapsible.tsx`) - the fold-away aside in place of a `<details>`: a label with a
   turning chevron, the body kept mounted while folded.
+- `ErrorBoundary` + `ErrorFallback` (`error-boundary.tsx`) - keeps a render error to its area: one quiet line
+  with the failure-red mark, "This couldn't be shown" and Retry. Every `Panel` and `PanelTabPanel` holds one.
 - `AuthScreen` + `AuthCard` (`screen.tsx`) - every signed-out screen (sign-in, OAuth consent, the
   desktop hand-offs, a missing canvas): the wordmark and a `DashTitle` on one card, with
   `AuthCardText` for its prose and `align="center"` for a centred card. `InstallBlock` - an agent's
@@ -172,17 +195,24 @@ density="rail"` (the group caption with its chevron) and `DashNavItem density="r
   `error`, and the `manual` steps in a `Disclosure`.
 - `Avatar` - the one presence face: a disc on a 2px surface collar, any px `size` (24 in the
   presence pill, 18 on a canvas card, 28-32 in menus and rows); a person is initials on a 22% tint
-  of their colour, an agent its brand mark on the surface, `glaze` for an agent at work, `stacked`
+  of their color, an agent its brand mark on the surface, `glaze` for an agent at work, `stacked`
   to overlap, `children` replaces the initials. `PresenceFace` in `PeerAvatars.tsx` is the same
   component under the canvas chrome's name. `AvatarStack` (the first `max` people plus a "+N"
   disc), `tone="ink"` (the account's own face: initials on an ink disc, no collar), `initials()`
   (the one first-and-last-letter rule), `BrandMark` - every third-party logo (`<BrandMark brand="figma" size={16} />`; figma, github,
-  canva, photoshop, meta, claude, openai, cursor, gemini, google, apple, microsoft, slack, linear),
+  canva, photoshop, meta, claude, openai, cursor, gemini, google, apple, microsoft, slack, linear, openrouter,
+  deepseek, kimi, grok, opencode, pi);
+  `AppIcon` is a model provider, import source or export format as doop.design's "Works with" row draws it:
+  the brand tile (23% corners, inset edge and soft drop) with its glyph at 56% (`claude`, `claude-code`, `openai`,
+  `gemini`, `openrouter`, `deepseek`, `kimi`, `seedream`, `codex`, `cursor`, `mcp`, `headless`, `github`, `figma`, `photoshop`, `canva`, `website`, `live-app`, `pdf`, `png`, `svg`,
+  `jpg`), 32px in a list row and 40px beside a modal title,
   `Wordmark`, `Logo` / `DoopMark` (the bare Disc-D; `animated` hops its dot, as the home greeting
   wears it), `icons.tsx` - identity. Feature tiles (`FigmaTile`, `MetaTile`, the integrations'
   `Tile`s, `AgentIcon`) compose a `BrandMark`; nothing else inlines a logo path.
 - Editor chrome (`PropertyField`, `Toolbar`, `Panel`, `Menu`) - the canvas page's own set, still on
-  exact pixel sizes until its pass.
+  exact pixel sizes until its pass. `Panel` has three surfaces: `floating` (an island over the
+  board), `docked` (a flush column with a hairline on its canvas side, the Appearance setting's
+  docked layout) and `inline` (filling a phone sheet).
 - Sizing a primitive: a named step (`text-body`) where the box height is fixed or a `leading-*` sits
   beside it; a step with a leading modifier (`text-body/4`) where the box came from padding plus the
   browser's default leading, so putting it on the scale did not grow it.

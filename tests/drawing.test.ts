@@ -11,8 +11,20 @@ const { api } = await import('../src/lib/api')
 const { buildLayerTree, layerName } = await import('../src/lib/layers')
 const { useStore } = await import('../src/lib/store')
 const { undo, redo, clearHistory } = await import('../src/lib/history')
-const { drawingBounds, drawingDocument, drawingTarget, isCanvasElement, pathData, pathDrawing, saveDrawing } =
-  await import('../src/lib/drawing')
+const {
+  DRAWING_INK,
+  DRAWING_INK_ON_DARK,
+  drawingBounds,
+  drawingDocument,
+  drawingInk,
+  drawingTarget,
+  onPixelGrid,
+  isCanvasElement,
+  pathData,
+  pathDrawing,
+  saveDrawing,
+} = await import('../src/lib/drawing')
+const { setTheme } = await import('../src/lib/theme')
 const doc = (html: string) => new DOMParser().parseFromString(html, 'text/html')
 const frame: Frame = {
   id: 'f',
@@ -100,6 +112,43 @@ describe('drawing geometry and markup', () => {
     expect(isCanvasElement(drawingDocument({ ...box, tool: 'frame' }))).toBe(false)
   })
 
+  it('inverts the ink of text and strokes on bare canvas in the dark theme, never inside a frame', async () => {
+    expect(drawingInk(target, 'light')).toBe(DRAWING_INK)
+    expect(drawingInk(target, 'dark')).toBe(DRAWING_INK_ON_DARK)
+    expect(drawingInk({ ...target, frameId: 'f' }, 'dark')).toBe(DRAWING_INK)
+    const text = { ...box, tool: 'text' as const, text: 'hi' }
+    const inkOf = (html: string) =>
+      doc(html)
+        .querySelector('p')
+        ?.getAttribute('style')
+        ?.match(/color:([^;]+)/)?.[1]
+        ?.trim()
+    expect(inkOf(drawingDocument(text))).toBe(DRAWING_INK)
+    expect(inkOf(drawingDocument(text, DRAWING_INK_ON_DARK))).toBe(DRAWING_INK_ON_DARK)
+    const stroke = doc(
+      drawingDocument(
+        pathDrawing([
+          { x: 0, y: 0 },
+          { x: 10, y: 10 },
+        ]),
+        DRAWING_INK_ON_DARK,
+      ),
+    )
+    expect(stroke.querySelector('path')?.getAttribute('stroke')).toBe(DRAWING_INK_ON_DARK)
+
+    setTheme('dark')
+    try {
+      vi.mocked(api.createFrame).mockImplementation(async (_id, input) => ({ ...frame, id: 'dark', ...input }))
+      vi.mocked(api.updateFrame).mockImplementation(async (_id, input) => ({ ...frame, ...input }))
+      await saveDrawing(text, target)
+      await saveDrawing(text, { ...target, frameId: 'f' })
+    } finally {
+      setTheme('light')
+    }
+    expect(inkOf(vi.mocked(api.createFrame).mock.calls[0]?.[1]?.html ?? '')).toBe(DRAWING_INK_ON_DARK)
+    expect(inkOf(vi.mocked(api.updateFrame).mock.calls[0]?.[1]?.html ?? '')).toBe(DRAWING_INK)
+  })
+
   it('bounds cubic curves by their extrema and includes curved closing segments', () => {
     const curve = pathDrawing([
       { x: 100, y: 100, handle: { x: 0, y: -100 } },
@@ -180,8 +229,16 @@ describe('saving and targeting drawings', () => {
     ])
     await saveDrawing(curve, { ...target, frameId: 'f' })
     const saved = doc(useStore.getState().canvas!.frames[0]!.html)
-    expect(saved.querySelector('path')!.getAttribute('d')).toBe(pathData(curve))
-    expect(saved.querySelector<SVGSVGElement>('svg')!.style.left).toBe(`${curve.x - frame.x}px`)
+    const svg = saved.querySelector<SVGSVGElement>('svg')!
+    // its box lands on whole pixels, grown outward from the drawn one
+    const left = parseFloat(svg.style.left)
+    const top = parseFloat(svg.style.top)
+    expect(left).toBe(Math.floor(curve.x - frame.x))
+    expect(top).toBe(Math.floor(curve.y - frame.y))
+    // and the ink, tangents included, stays exactly where it was drawn
+    expect(saved.querySelector('path')!.getAttribute('d')).toBe(
+      pathData({ ...curve, x: frame.x + left, y: frame.y + top }),
+    )
   })
 
   it('saves completed queued drawings on their original page after navigation without stealing selection', async () => {
@@ -202,9 +259,13 @@ describe('saving and targeting drawings', () => {
     for (const call of vi.mocked(api.createFrame).mock.calls) {
       expect(call).toEqual(['c', expect.objectContaining({ pageId: 'first' })])
     }
-    expect(api.updateFrame).toHaveBeenCalledWith('f', {
-      html: expect.stringContaining('data-doop-drawing="rectangle"'),
-    })
+    expect(api.updateFrame).toHaveBeenCalledWith(
+      'f',
+      {
+        html: expect.stringContaining('data-doop-drawing="rectangle"'),
+      },
+      frame.updatedAt,
+    )
     expect(useStore.getState().canvas?.frames).toHaveLength(3)
     expect(useStore.getState()).toMatchObject({ activePageId: 'second', selectedId: null, selectedElement: null })
     await undo()
@@ -269,5 +330,41 @@ describe('saving and targeting drawings', () => {
     expect(useStore.getState().canvas?.frames).toHaveLength(1)
     await undo()
     expect(api.deleteFrame).not.toHaveBeenCalled()
+  })
+})
+
+describe('onPixelGrid', () => {
+  it('rounds a box to whole pixels', () => {
+    expect(onPixelGrid({ tool: 'rectangle', x: 13.05, y: 7.6, width: 104.1, height: 98.89 })).toMatchObject({
+      x: 13,
+      y: 8,
+      width: 104,
+      height: 99,
+    })
+  })
+
+  it('grows a path box outward so the ink stays put', () => {
+    expect(onPixelGrid({ tool: 'path', x: 13.6, y: 7.2, width: 10.1, height: 4.5, points: [] })).toMatchObject({
+      x: 13,
+      y: 7,
+      width: 11,
+      height: 5,
+    })
+  })
+
+  it('keeps a circle or squared box square', () => {
+    expect(onPixelGrid({ tool: 'circle', x: 0.4, y: 0.6, width: 10.2, height: 10.2 })).toMatchObject({
+      x: 0,
+      y: 1,
+      width: 10,
+      height: 10,
+    })
+  })
+
+  it('never makes a box smaller than one pixel', () => {
+    expect(onPixelGrid({ tool: 'rectangle', x: 4.4, y: 4.4, width: 0.2, height: 0.2 })).toMatchObject({
+      width: 1,
+      height: 1,
+    })
   })
 })

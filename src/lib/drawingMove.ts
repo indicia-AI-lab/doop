@@ -1,3 +1,6 @@
+import type { EditorSession } from './editorSession'
+import { commitVersionedFrame, frameConflict } from './frameMutations'
+import { prepareCaptureStyles } from './captureStyleAssets'
 import type { Frame } from '../../shared/types'
 import { framePageId } from '../../shared/pages'
 import { api, ApiError } from './api'
@@ -6,7 +9,9 @@ import { recordCreate, recordDrawingTransfer, recordUpdates } from './history'
 import { currentPageCanvas } from './pages'
 import { useStore } from './store'
 import { elementPath, uniqueIdsIn } from './layers'
-import { carriedCss, newScope, renameInCss, SCOPE_ATTR, withCarriedCss } from './styleCarry'
+import { bodyPlacementOrigin } from './frameBridge'
+import { carriedCss, newScope, renameInCss, withCarriedCss } from './styleCarry'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 export interface DrawingRect extends Point {
   width: number
@@ -26,6 +31,8 @@ export interface DrawingHit {
   selector: string
   rect: DrawingRect
   geometry: DrawingGeometry
+  /** the parent box and siblings, in design px, for snapping */
+  snapRects?: DrawingRect[]
 }
 
 const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html')
@@ -40,12 +47,14 @@ export function movableDrawing(frame: Frame, selector?: string): HTMLElement | S
   const doc = parse(frame.html)
   let el: Element | null
   try {
-    el = selector ? (doc.querySelector(selector)?.closest('[data-doop-drawing]') ?? null) : doc.body.firstElementChild
+    el = selector
+      ? (doc.querySelector(selector)?.closest(`[${DOOP_ATTR.drawing}]`) ?? null)
+      : doc.body.firstElementChild
   } catch {
     return null
   }
-  if (!el || el.closest('[data-doop-locked], [data-doop-hidden]')) return null
-  if (selector) return el.matches('[data-doop-drawing]') ? (el as HTMLElement | SVGSVGElement) : null
+  if (!el || el.closest(`[${DOOP_ATTR.locked}], [${DOOP_ATTR.hidden}]`)) return null
+  if (selector) return el.matches(`[${DOOP_ATTR.drawing}]`) ? (el as HTMLElement | SVGSVGElement) : null
   if (!isCanvasElement(frame.html) || doc.body.children.length !== 1) return null
   return el as HTMLElement | SVGSVGElement
 }
@@ -66,17 +75,22 @@ export function drawingDropFrame(point: Point, sourceId?: string): Frame | null 
   return hit && !hit.locked ? hit : null
 }
 
+/** a placed layer sits on whole pixels */
+const round = (n: number) => Math.round(n)
+
 export function placeDrawing(
   el: HTMLElement | SVGSVGElement,
   rect: DrawingRect,
   frame?: Frame,
   geometry?: DrawingGeometry,
+  /** where the frame's body places absolute layers from (bodyPlacementOrigin) */
+  origin = { x: 0, y: 0 },
 ) {
   const style = el.style
   for (const [key, value] of Object.entries(geometry?.styles ?? {})) style.setProperty(key, value)
-  style.position = frame ? 'fixed' : 'absolute'
-  style.left = `${(frame ? rect.x - frame.x : 0) - (geometry?.offsetX ?? 0)}px`
-  style.top = `${(frame ? rect.y - frame.y : 0) - (geometry?.offsetY ?? 0)}px`
+  style.position = 'absolute'
+  style.left = `${round((frame ? rect.x - frame.x - origin.x : 0) - (geometry?.offsetX ?? 0))}px`
+  style.top = `${round((frame ? rect.y - frame.y - origin.y : 0) - (geometry?.offsetY ?? 0))}px`
   const fillsBox =
     !geometry ||
     (geometry.width === rect.width &&
@@ -90,16 +104,45 @@ export function placeDrawing(
 
 /** Save the destination before removing the source. A failed source save
  *  rolls the destination back; an unsuccessful rollback keeps both copies. */
+/** The page a drag shows a drawing on: the drawing alone, with the CSS it
+ *  relies on in its frame (scoped as a move carries it) and the frame's
+ *  stylesheet links, so the copy looks like the original it stands in for. */
+export function drawingPreview(sourceHtml: string, path: string, el: Element): string {
+  const scope = newScope()
+  const css = carriedCss(sourceHtml, path, scope)
+  el.setAttribute(DOOP_ATTR.carriedScope, scope)
+  const links = [...parse(sourceHtml).querySelectorAll('link[rel~="stylesheet"]')].map((link) => link.outerHTML)
+  return withCarriedCss(
+    `<!doctype html><html><head>${links.join('')}</head><body style="margin:0">${el.outerHTML}</body></html>`,
+    css,
+    scope,
+  )
+}
+
+/** Resolves with the frame the drawing landed in (its source, the frame it
+ *  went into, or the one made for it on the canvas), or undefined when the
+ *  move did not happen. */
 export function moveDrawing(
   pressed: Frame,
   selector: string | undefined,
-  rect: DrawingRect,
+  dropped: DrawingRect,
   targetId?: string,
   hit?: DrawingHit,
-): Promise<void> {
-  const save = async () => {
+): Promise<string | undefined> {
+  /* where it was let go, on whole pixels: the pointer at a fractional zoom
+     is never a place anyone means; its size is its own and stays */
+  const rect = { ...dropped, x: Math.round(dropped.x), y: Math.round(dropped.y) }
+  let landed: string | undefined
+  const save = async (session: EditorSession) => {
+    const ready = prepareCaptureStyles(pressed.html)
+    if (ready) await ready
+    /* where the destination's body places absolute layers from, asked before
+       anything is read, so no edit lands in between */
+    const asked = targetId && targetId !== pressed.id ? bodyPlacementOrigin(targetId) : undefined
+    const destinationOrigin = asked instanceof Promise ? await asked : asked
     const s = useStore.getState()
-    const canvas = s.canvas?.id === pressed.canvasId ? s.canvas : await api.getCanvas(pressed.canvasId)
+    const canvas =
+      !session.disposed && s.canvas?.id === pressed.canvasId ? s.canvas : await api.getCanvas(pressed.canvasId)
     const source = canvas.frames.find((f) => f.id === pressed.id)
     if (
       !source ||
@@ -126,7 +169,7 @@ export function moveDrawing(
     ) {
       throw new Error('The destination frame is no longer available.')
     }
-    const active = () => useStore.getState().canvas?.id === source.canvasId
+    const active = () => !session.disposed && useStore.getState().canvas?.id === source.canvasId
     /* `insert` adds a frame the store does not hold yet (a new destination);
        a conflict refresh passes false, so a frame the room has deleted in the
        meantime cannot come back from a late 409 */
@@ -139,10 +182,8 @@ export function moveDrawing(
       try {
         return await request
       } catch (error) {
-        if (error instanceof ApiError && error.status === 409) {
-          const remote = error.body.frame as Frame | undefined
-          if (remote?.id === frame.id && remote.canvasId === frame.canvasId) updateLocal(remote, false)
-        }
+        const remote = frameConflict(error)
+        if (remote?.id === frame.id && remote.canvasId === frame.canvasId) updateLocal(remote, false)
         throw error
       }
     }
@@ -153,11 +194,10 @@ export function moveDrawing(
     }
     if (standalone && !target) {
       const position = hit
-        ? { x: rect.x - hit.rect.x, y: rect.y - hit.rect.y, width: source.width, height: source.height }
+        ? { x: round(rect.x - hit.rect.x), y: round(rect.y - hit.rect.y), width: source.width, height: source.height }
         : rect
-      const saved = await conditional(source, api.updateFrame(source.id, position, source.updatedAt))
-      updateLocal(saved)
-      if (active()) recordUpdates([{ frameId: source.id, before: source, after: position }])
+      const saved = await commitVersionedFrame(source, position, session)
+      landed = saved.id
       select(saved)
       return
     }
@@ -165,15 +205,28 @@ export function moveDrawing(
     // Keep the original markup, styling and SVG geometry when changing parents.
     const sourceDoc = parse(source.html)
     const original = selector
-      ? sourceDoc.querySelector(selector)?.closest('[data-doop-drawing]')
+      ? sourceDoc.querySelector(selector)?.closest(`[${DOOP_ATTR.drawing}]`)
       : sourceDoc.body.firstElementChild
     if (!original) return
     if (target?.id === source.id) {
-      placeDrawing(original as HTMLElement | SVGSVGElement, rect, source, hit?.geometry)
+      /* a move within its own frame changes where it sits, nothing else */
+      const style = (original as HTMLElement | SVGSVGElement).style
+      /* by the drag's travel from where it showed, so whatever its left and
+         top count from (the body's corner, a margin) stays counted */
+      const shift = (value: string, by: number) => (/^-?[\d.]+px$/.test(value) ? round(parseFloat(value) + by) : null)
+      const left = hit && shift(style.left, rect.x - source.x - hit.rect.x)
+      const top = hit && shift(style.top, rect.y - source.y - hit.rect.y)
+      if (left !== null && left !== undefined && top !== null && top !== undefined) {
+        style.left = `${left}px`
+        style.top = `${top}px`
+      } else {
+        const at = await Promise.resolve(bodyPlacementOrigin(source.id))
+        style.left = `${round(rect.x - source.x - at.x - (hit?.geometry.offsetX ?? 0))}px`
+        style.top = `${round(rect.y - source.y - at.y - (hit?.geometry.offsetY ?? 0))}px`
+      }
       const html = serialize(sourceDoc)
-      const saved = await conditional(source, api.updateFrame(source.id, { html }, source.updatedAt))
-      updateLocal(saved)
-      if (active()) recordUpdates([{ frameId: source.id, before: { html: source.html }, after: { html } }])
+      const saved = await commitVersionedFrame(source, { html }, session)
+      landed = saved.id
       return
     }
     /* the CSS the element relies on in its source comes along, scoped to
@@ -182,12 +235,12 @@ export function moveDrawing(
     let css = carriedCss(source.html, elementPath(original), scope)
     original.remove()
     const sourceHtml = serialize(sourceDoc)
-    el.setAttribute(SCOPE_ATTR, scope)
-    placeDrawing(el, rect, target, hit?.geometry)
+    el.setAttribute(DOOP_ATTR.carriedScope, scope)
+    placeDrawing(el, rect, target, hit?.geometry, destinationOrigin)
     const destinationDoc = target ? parse(target.html) : parse(drawingDocument({ tool: 'frame', ...rect }))
     if (!target) {
       destinationDoc.body.style.background = ''
-      destinationDoc.body.setAttribute('data-doop-canvas-element', 'true')
+      destinationDoc.body.setAttribute(DOOP_ATTR.canvasElement, 'true')
     }
     /* an element with an id of its own keeps it (its carried rules name it)
        unless the destination already uses it; then it, and any descendant
@@ -269,6 +322,7 @@ export function moveDrawing(
     if (active())
       recordDrawingTransfer({ before: target ?? null, after: destination }, { before: source, after: remaining })
     select(destination, target ? el.id : undefined)
+    landed = destination.id
   }
-  return queueDrawingSave(save, 'Couldn’t move the drawing. Please try again.')
+  return queueDrawingSave(pressed.canvasId, save, 'Couldn’t move the drawing. Please try again.').then(() => landed)
 }

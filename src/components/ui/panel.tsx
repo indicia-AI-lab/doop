@@ -2,12 +2,15 @@ import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 
 import { cn } from '@/lib/utils'
+import { useT } from '@/lib/i18n'
 import * as TabsPrimitive from '@radix-ui/react-tabs'
 
 import { Button } from './button'
 import { CollapsibleTrigger } from './collapsible'
 import { Tooltip } from './tooltip'
-import { XIcon } from './icons'
+import { SearchIcon, XIcon } from './icons'
+import { Input } from './input'
+import { ErrorBoundary, ErrorFallback } from './error-boundary'
 
 /* The canvas rails (Activity, Inspector). On a wide screen they float over the
    board; inside a mobile Sheet they fill it. That used to be a `.side-panel`
@@ -17,12 +20,20 @@ const panelVariants = cva('flex min-w-0 flex-col overflow-hidden bg-surface', {
   variants: {
     surface: {
       floating: 'pointer-events-auto absolute z-[35] rounded-[14px] shadow-float',
+      /* a column flush with the window's edge and the bar above it, the
+         canvas beside it (Settings → Appearance → Canvas panels); the
+         caller says which side takes the hairline */
+      docked: 'pointer-events-auto absolute inset-y-0 z-[35] rounded-none border-line-soft shadow-none',
       /* filling a Sheet: no chrome of its own, the sheet provides it */
       inline: 'h-full w-full rounded-none border-0 shadow-none',
     },
   },
   defaultVariants: { surface: 'floating' },
 })
+
+/** where a canvas panel lives: over the board, docked to its edge, or
+ *  filling a phone's sheet */
+export type PanelSurface = NonNullable<VariantProps<typeof panelVariants>['surface']>
 
 export interface PanelResize {
   label: string
@@ -32,6 +43,9 @@ export interface PanelResize {
   max: number
   onResize: (width: number) => void
 }
+
+/** Panels whose edge is being dragged right now (see `data-panel-resizing`). */
+let resizingPanels = 0
 
 function Panel({
   className,
@@ -45,6 +59,18 @@ function Panel({
   /* marks the panel while its edge is dragged; styles.css pauses the chrome's
      position transitions then, so neighbours follow the pointer in step */
   const [dragging, setDragging] = React.useState(false)
+  /* mirrored on <body>, which the rule keys on: a `body:has(…) *` rule
+     restyled the whole page on every DOM insertion anywhere (each pan tick) */
+  React.useEffect(() => {
+    if (!dragging) return
+    resizingPanels += 1
+    document.body.toggleAttribute('data-panel-resizing', true)
+    return () => {
+      resizingPanels -= 1
+      /* two edges can be dragged at once (two fingers); the last one clears it */
+      if (resizingPanels === 0) document.body.toggleAttribute('data-panel-resizing', false)
+    }
+  }, [dragging])
   const endDrag = () => {
     drag.current = null
     setDragging(false)
@@ -62,7 +88,7 @@ function Panel({
       style={resizing ? { ...style, width: resizing.width } : style}
       {...props}
     >
-      {children}
+      <PanelBoundary>{children}</PanelBoundary>
       {resizing && (
         <div
           role="separator"
@@ -209,13 +235,23 @@ const PanelIconTab = React.forwardRef<
   )
 })
 
-function PanelTabPanel({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) {
+function PanelTabPanel({ className, children, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) {
   return (
     <TabsPrimitive.Content
       data-slot="panel-tab-panel"
       className={cn('flex min-h-0 flex-1 flex-col outline-none', className)}
       {...props}
-    />
+    >
+      <PanelBoundary>{children}</PanelBoundary>
+    </TabsPrimitive.Content>
+  )
+}
+
+/* A render error inside a panel, or inside one of its tabs, stays there: the
+   panel keeps its place, the board and the other panels keep running. */
+function PanelBoundary({ children }: { children: React.ReactNode }) {
+  return (
+    <ErrorBoundary fallback={(retry) => <ErrorFallback retry={retry} className="m-2.5" />}>{children}</ErrorBoundary>
   )
 }
 
@@ -238,16 +274,18 @@ function PanelDisclosure({ className, ...props }: React.ComponentProps<typeof Co
  *  baseline and never centres in the button, the icon does. */
 function PanelClose({
   className,
-  label = 'Close',
+  label,
   children: _children,
   ...props
 }: React.ComponentProps<'button'> & { label?: string }) {
+  const t = useT()
+  const text = label ?? t('common.close')
   return (
-    <Tooltip label={label} side="bottom" align="end">
+    <Tooltip label={text} side="bottom" align="end">
       <Button
         variant="bare"
         size="icon-sm"
-        aria-label={label}
+        aria-label={text}
         className={cn('size-7 shrink-0 rounded-[7px] text-ink-faint hover:bg-paper-deep hover:text-ink', className)}
         {...props}
       >
@@ -257,8 +295,36 @@ function PanelClose({
   )
 }
 
+/** A rail's search, pinned under its list within thumb's reach, as Figma keeps it. */
+function PanelSearch({
+  value,
+  placeholder,
+  onChange,
+}: {
+  value: string
+  placeholder: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <footer data-slot="panel-search" className="flex-none px-2.5 pt-1 pb-2.5">
+      <label className="flex h-[30px] items-center gap-2 rounded-[8px] px-2.5 text-ink-faint shadow-ring focus-within:shadow-elevation-1-focus">
+        <SearchIcon className="size-3.5 flex-none" />
+        <Input
+          variant="bare"
+          inputSize="auto"
+          className="h-full placeholder:text-ink-ghost md:text-[12px]"
+          placeholder={placeholder}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </label>
+    </footer>
+  )
+}
+
 export {
   Panel,
+  PanelSearch,
   PanelHeader,
   PanelBody,
   PanelTabsRoot,

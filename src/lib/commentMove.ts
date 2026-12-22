@@ -1,7 +1,9 @@
-import type { Canvas, ElementComment, Frame } from '../../shared/types'
+import type { ClientCanvas, ElementComment, Frame } from '../../shared/types'
 import { canvasPages, framePageId } from '../../shared/pages'
+import { frameDesignPoint } from '../../shared/frameRotation'
 import { FRAME_COMMENT_SELECTOR, sameCommentAnchor, type CommentAnchorInput } from '../../shared/comments'
 import { useStore } from './store'
+import { useCamera } from './camera'
 import { api } from './api'
 import { requestFrame } from './frameBridge'
 
@@ -28,12 +30,13 @@ export interface CommentDropHit {
   /** the `data-doop-id` the element already carries, if any */
   elementId?: string
   snippet: string
+  rect?: { x: number; y: number }
 }
 
 /** A screen point in world px, the way the Stage maps its own presses. */
 export function clientToWorld(clientX: number, clientY: number): Point {
   const stage = document.querySelector('.stage')?.getBoundingClientRect()
-  const vp = useStore.getState().viewport
+  const vp = useCamera.getState().viewport
   return {
     x: (clientX - (stage?.left ?? 0) - vp.x) / vp.zoom,
     y: (clientY - (stage?.top ?? 0) - vp.y) / vp.zoom,
@@ -43,36 +46,31 @@ export function clientToWorld(clientX: number, clientY: number): Point {
 /** The topmost visible frame on the page under a world point. Locked
  *  frames count: they can be commented on, only not edited. */
 export function frameAtPoint(
-  canvas: Pick<Canvas, 'id' | 'pages' | 'frames'>,
+  canvas: Pick<ClientCanvas, 'id' | 'pages' | 'frames'>,
   pageId: string | null,
   point: Point,
 ): Frame | undefined {
-  return [...canvas.frames]
-    .reverse()
-    .find(
-      (f) =>
-        !f.hidden &&
-        (pageId === null || framePageId(canvas, f) === pageId) &&
-        point.x >= f.x &&
-        point.y >= f.y &&
-        point.x <= f.x + f.width &&
-        point.y <= f.y + f.height,
-    )
+  return [...canvas.frames].reverse().find((f) => {
+    if (f.hidden || (pageId !== null && framePageId(canvas, f) !== pageId)) return false
+    /* a turned frame is hit where it is drawn: the point goes into its own axes first */
+    const d = frameDesignPoint(point, f)
+    return d.x >= 0 && d.y >= 0 && d.x <= f.width && d.y <= f.height
+  })
 }
 
 /** The anchor a pin dropped at a world point takes. `probe` asks a frame's
  *  document what sits at a design point; it answers null for the frame's
  *  own background, or when the frame cannot be asked. */
 export async function resolveCommentDrop(
-  canvas: Pick<Canvas, 'id' | 'pages' | 'frames'>,
+  canvas: Pick<ClientCanvas, 'id' | 'pages' | 'frames'>,
   pageId: string,
   point: Point,
   probe: (frameId: string, x: number, y: number) => Promise<CommentDropHit | null>,
 ): Promise<CommentAnchorInput> {
   const frame = frameAtPoint(canvas, pageId, point)
   if (!frame) return { pageId, x: point.x, y: point.y }
-  const x = point.x - frame.x
-  const y = point.y - frame.y
+  /* in the frame's own axes, so a turned frame is probed and pinned where the pin was let go */
+  const { x, y } = frameDesignPoint(point, frame)
   const hit = await probe(frame.id, x, y)
   if (hit && hit.selector !== FRAME_COMMENT_SELECTOR) {
     /* the point rides along: should the element not be found in the saved
@@ -82,6 +80,7 @@ export async function resolveCommentDrop(
       selector: hit.selector,
       ...(hit.elementId ? { elementId: hit.elementId } : {}),
       snippet: hit.snippet,
+      ...(hit.rect ? { elementOrigin: { x: hit.rect.x, y: hit.rect.y } } : {}),
       x,
       y,
     }
@@ -91,12 +90,13 @@ export async function resolveCommentDrop(
 
 async function probeFrame(frameId: string, x: number, y: number): Promise<CommentDropHit | null> {
   const reply = await requestFrame(frameId, 'doop:probe', { x, y })
-  const hit = reply?.hit as CommentDropHit | null | undefined
+  const hit = reply?.hit
   if (!hit || typeof hit.selector !== 'string') return null
   return {
     selector: hit.selector,
     ...(typeof hit.elementId === 'string' ? { elementId: hit.elementId } : {}),
     snippet: hit.snippet ?? '',
+    ...(hit.rect ? { rect: hit.rect } : {}),
   }
 }
 

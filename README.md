@@ -7,7 +7,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-111110" alt="License: AGPL-3.0"></a>
   <a href="https://doop.design"><img src="https://img.shields.io/badge/cloud-doop.design-2743EE" alt="Doop Cloud"></a>
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-111110" alt="PRs welcome"></a>
-  <a href="https://discord.com/invite/3AUfXjgVe"><img src="https://img.shields.io/badge/chat-Discord-5865F2" alt="Discord"></a>
+  <a href="https://discord.gg/EMvwFq6QAC"><img src="https://img.shields.io/badge/chat-Discord-5865F2" alt="Discord"></a>
 </p>
 
 **[Doop](https://doop.design/?utm_source=github) is the open-source alternative to [Paper.design](https://paper.design) — a multiplayer
@@ -18,8 +18,8 @@ live. Everyone sees everything as it happens: cursors, presence, frame edits, ag
 activity feed.
 
 Think of it as Claude Design for whichever agent you already use: **Claude Code, Codex, ChatGPT,
-Cursor, OpenCode** or any other MCP client designs on the same canvas, and the built-in Doop Agent
-runs on **GPT, Claude, Gemini, DeepSeek, Kimi or Qwen** models
+Cursor, Mistral Vibe, OpenCode** or any other MCP client designs on the same canvas, and the built-in
+Doop Agent runs on **GPT, Claude, Gemini, DeepSeek, Kimi, Mistral or Qwen** models
 ([every agent and model](#works-with-any-agent)).
 
 <p align="center">
@@ -30,14 +30,18 @@ runs on **GPT, Claude, Gemini, DeepSeek, Kimi or Qwen** models
   then watch it sketch, stream and self-review designs on your canvas, next to your cursor.
 - **A built-in Doop Agent** — queue a card or @mention a role and it designs on its own, no client
   to connect. Runs on the model account each user connects (a **ChatGPT subscription**, or an
-  OpenAI, Claude, Gemini or OpenRouter key), or on the server's `ANTHROPIC_API_KEY` for as many
+  OpenAI, Claude, Gemini, DeepSeek, Kimi or OpenRouter key), or on the server's `ANTHROPIC_API_KEY` for as many
   free tasks as `RESIDENT_TASK_LIMIT` grants (none by default) ([setup](#the-doop-agent)); the
   first-canvas welcome performance is scripted and runs without any of it.
 - **Pages within a canvas** — organize frames into named pages from the Layers panel. Add, rename,
-  drag to reorder, double-click to rename, or right-click to rename and delete empty pages.
+  drag to reorder, or double-click to rename. Right-click for page actions, including copying
+  a link, without switching away from the open page.
   Page edits support Undo/Redo; selected frames can move between pages. Agents can list pages
   with `get_canvas`, manage them with `set_canvas_pages` (passing the original list as
-  `expectedPages` to protect collaborators), and target frames with `pageId`.
+  `expectedPages` to protect collaborators), and target frames with `pageId`. Each page can wear
+  a canvas color of its own, as in Figma: with nothing selected, the sliders icon on the right
+  opens the Page panel with its Background swatch (agents: `set_page_background`); cleared, the
+  page shows the theme paper again.
 - **Clickable prototypes** — wire elements to other frames (click, hover, press, key or delay;
   navigate, overlay, back, scroll or link, with transitions) in Prototype mode or straight in the
   HTML, then click through the flow with Play or share `/c/<id>/proto`. Agents use the same
@@ -70,14 +74,16 @@ tasks. **Connect AI** in the top bar walks you through each one.
 | Claude Code                                  | `claude mcp add`, OAuth in the browser ([setup](#hook-up-claude-code))          |
 | Claude (web and desktop)                     | **Add to Claude** in Connect AI ([setup](#connect-claude))                      |
 | Codex (CLI and desktop)                      | `codex mcp add`, OAuth in the browser ([setup](#connect-an-ai-agent))           |
+| Mistral Vibe (CLI and desktop)               | `vibe mcp add`, OAuth in the browser ([setup](#connect-an-ai-agent))            |
 | ChatGPT                                      | A custom MCP server in ChatGPT, guided by **Connect AI → ChatGPT**              |
 | Cursor                                       | **Add to Cursor** in Connect AI                                                 |
 | OpenCode, VS Code Copilot, OpenClaw and more | Any MCP client, over OAuth or with an agent key ([setup](#connect-an-ai-agent)) |
 | Headless agents (n8n, Mastra, CI)            | An agent key as a bearer header ([setup](#headless-agents-agent-keys))          |
+| Any agent with a shell (the `doop` CLI)      | An agent key; frames as local files ([setup](#from-a-shell-the-doop-cli))       |
 
 No agent of your own? The built-in [Doop Agent](#the-doop-agent) runs on the model account you
-connect: a ChatGPT subscription, or an OpenAI, Claude, Gemini or OpenRouter key. OpenRouter brings
-DeepSeek, Kimi, Qwen, GLM and MiniMax ([details](#past-the-free-tasks-connect-your-own-chatgpt)).
+connect: a ChatGPT subscription, or an OpenAI, Claude, Gemini, DeepSeek, Kimi, Mistral or OpenRouter key.
+OpenRouter brings Qwen, GLM, MiniMax and more ([details](#past-the-free-tasks-connect-your-own-chatgpt)).
 
 ## Quickstart
 
@@ -97,8 +103,10 @@ lockfile); the server itself runs on Node.
 `bun run dev` and `bun run build` also package the Claude Desktop extension with a Node script,
 so Node must be on your `PATH` as well.
 
-Everything works with no configuration: data persists to an embedded Postgres (PGlite) in `data/pg`,
-and every optional integration (SMTP, stock photos, object storage, analytics) degrades gracefully
+Everything works with no configuration: data persists to an embedded Postgres (PGlite) in `data/pg`
+(a `data/pg` from before PGlite 0.6 is upgraded by the first start, which keeps the old one as
+`data/pg.pg18-backup`; delete that once you are sure, and leave room on the disk for both), and
+every optional integration (SMTP, stock photos, object storage, analytics) degrades gracefully
 until its variable in [.env.example](.env.example) is set ([the ones that matter](#environment-variables)).
 The built-in [Doop Agent](#the-doop-agent) runs once a user connects a model account in Settings
 (or on the server's `ANTHROPIC_API_KEY` if you raise `RESIDENT_TASK_LIMIT`) — agents you connect
@@ -112,6 +120,10 @@ BETTER_AUTH_SECRET=$(openssl rand -hex 32) docker compose up -d   # app + Postgr
 
 Production build without Docker: `bun run build && bun run start` (single server on :4400 serving
 everything). Set `DATABASE_URL` to use a real Postgres — same code path as PGlite.
+
+For PGlite backups, stop Doop and wait for it to exit before copying `data/pg`.
+If PGlite fails to start, make a copy of `data/pg` before attempting recovery.
+`pg_resetwal` can discard recent changes, including canvas edits.
 
 Prefer not to run anything? **[doop.design](https://doop.design)** is the hosted version.
 
@@ -149,6 +161,14 @@ layers of that frame, so agents read and edit them like any other markup.
   alignment), opacity, corner radius, rotation, position, flex layout (direction, gap, padding,
   wrap, alignment) and image fills; **HTML** shows its source; **Prototype** wires interactions. The
   floating toolbar adds Comment, **Ask AI** (pre-fills an `@mention`), Code, Edit text and Copy link.
+- **Rich text** — double-click text to edit it. Select words and use the formatting toolbar for
+  bold, italic, underline, strikethrough, bulleted lists or numbered lists. ⌘/Ctrl+B, I and U toggle
+  inline formatting; ⌘/Ctrl+⇧+7 or 8 toggles numbered or bulleted lists. Enter continues a list;
+  Enter on an empty item leaves it. With a text layer selected on the canvas, ⌘/Ctrl+B, I, U and
+  ⌘/Ctrl+⇧+X toggle the whole layer and ⌘/Ctrl+⇧+7 or 8 make it a list, as in Figma. Esc finishes editing; formatting saves with the frame and
+  supports undo/redo. With words selected, the Design panel's font, size, weight and color edit
+  that run alone; selecting the whole layer shows **Mixed** where its runs differ, and a value set
+  there applies to all of them, as in Figma.
 - **Path editing** — double-click a path to drag its anchors and Bézier handles, switch points
   between corner and curve, or delete them. Alt moves one handle on its own; ⇧ constrains its angle.
 - **Layers** — a searchable tree of pages, frames and elements: drag to reorder or reparent, hide,
@@ -159,7 +179,9 @@ layers of that frame, so agents read and edit them like any other markup.
 - **Zoom** — 8% to 1600%. Wheel pans, ⌘/Ctrl + wheel or a pinch zooms; a 1px pixel grid fades in from
   300%. The zoom menu has 50/100/200% presets and the rulers toggle.
 - **Panels** — the right side panel has **Agents**, **Comments**, **Activity** and **Memory** tabs;
-  Layers and the side panel can be resized, and ⌘. hides all UI.
+  Layers and the side panel can be resized. Drag the divider between Pages and Layers to change
+  their split; arrow keys move it, Home and End reach its limits, and Doop remembers it per canvas.
+  Pages starts compact until you resize it. ⌘. hides all UI.
 - **Themes** — Light, Dark or System under Settings → Appearance.
 - **Phones** — the canvas works on a phone: one-finger pan, pinch zoom, tap to comment, and bottom
   sheets for canvas actions, Layers and the Inspector.
@@ -175,6 +197,7 @@ layers of that frame, so agents read and edit them like any other markup.
 | ⌘0 / ⌘+ / ⌘−     | Zoom to 100%, in, out                                  |
 | ⇧R               | Toggle rulers                                          |
 | ⌘.               | Hide or show all UI                                    |
+| ⌘⌥↩              | Present from the selected frame (Ctrl+Alt+↩ elsewhere) |
 | ⌘K               | Open the Agents composer (on Home: the search palette) |
 | Esc              | Deselect, stop following                               |
 
@@ -252,7 +275,10 @@ Agents can read `approvalStatus` (`draft`, `ready_for_dev`, `needs_review`) and
 `approval` attribution in `get_canvas` and `get_frame`. Call
 `get_canvas({ canvas_id, approval_status: "ready_for_dev" })` to find approved
 screens, then re-read `get_frame` before implementing. Only `ready_for_dev` is
-current sign-off. Approval is set by people in the app. In **Automations**, choose
+current sign-off. Approval is set by people in the app, or by an agent when a person asks
+it to: `set_frame_approval({ frame_id, status: "ready_for_dev" | "draft" })` (MCP and the Doop
+Agent) records the approval in that person's name, with the agent shown as "via". An agent
+never approves unasked, and automation runs cannot approve. In **Automations**, choose
 **Designs are approved** to run a workflow when frames on a selected canvas become
 ready for dev. Without an enabled workflow, approval only records sign-off.
 
@@ -299,6 +325,15 @@ The SwiftUI iOS app lives in [`ios/`](ios/README.md). Open `ios/Doop.xcodeproj`
 in Xcode to run it against Doop Cloud or your own HTTPS server. It uses SwiftUI for the app interface and a native canvas that
 renders frames with the Blitz HTML/CSS engine (Rust, no WebKit), over the same REST API and WebSocket rooms. The app is in development;
 see the iOS README for validation status and remaining release requirements.
+
+## Android app
+
+The native Kotlin/Jetpack Compose app lives in [`android/`](android/README.md).
+Open that directory in Android Studio or run `./gradlew assembleDebug` from it.
+It shares iOS's Blitz/Skia renderer and the existing REST/WebSocket backend, with
+native canvas gestures, editing, agent prompts, comments, exports and optional
+background task notifications. It targets ARM64 phones and tablets on Android 8+.
+See the Android README for setup, tests and release signing.
 
 ## Connect Claude
 
@@ -374,6 +409,16 @@ AZURE_OPENAI_API_KEY=...
 AZURE_OPENAI_DEPLOYMENT=my-deployment
 ```
 
+…or on **Mistral** (La Plateforme), through the same Chat Completions transport a connected
+Mistral key uses:
+
+```bash
+DOOP_AGENT_PROVIDER=mistral
+MISTRAL_API_KEY=...
+# optional, default mistral-large-4:
+#DOOP_AGENT_MISTRAL_MODEL=mistral-small-4
+```
+
 The distiller stays on `ANTHROPIC_API_KEY` either way and quietly turns off without it.
 
 ### Past the free tasks: connect your own ChatGPT
@@ -384,7 +429,7 @@ from the very next task: the free tier is a trial that gets people here, not a b
 first, and connecting stops costing the server anything from that moment. The connection is
 account-level, so it lives at **/settings** (Home → Settings); the free-tier wall links there rather
 than carrying its own copy, and "Connect an AI agent" on a canvas stays about MCP clients only. A
-user can connect five kinds of account; the Gemini cloud pilot and Claude Plan appear only where
+user can connect ten kinds of account; the Gemini cloud pilot and Claude Plan appear only where
 the operator or the desktop app provides them:
 
 - **ChatGPT subscription** — OAuth against `auth.openai.com`, then inference through the Codex
@@ -398,6 +443,31 @@ the operator or the desktop app provides them:
   the picker labels them "no visual review".
 - **Gemini API key** — Google's Gemini models through their OpenAI-compatible endpoint, plus Nano
   Banana image generation.
+- **DeepSeek API key** — DeepSeek V4.1 Flash (with vision) and V4 Pro (text-only for now) on the
+  user's own platform.deepseek.com account.
+- **Kimi API key** — Moonshot's Kimi K3 models, all with vision, on the user's own
+  platform.moonshot.ai account. A key from Moonshot's China platform needs an operator to point
+  `KIMI_CHAT_URL` at `https://api.moonshot.cn/v1/chat/completions`.
+- **Kimi Code plan** — a Kimi membership (Plus and up) through a key from the Kimi Code console,
+  billed to the membership rather than per token. Its own endpoint (`KIMI_CODE_CHAT_URL`,
+  `api.kimi.ai/coding/v1` overseas) and ids (`k3.1-pro`, `k3.1-pro-highspeed`, `k3`); requests
+  name Doop in their `User-Agent`, as Kimi Code's terms ask of every third-party tool.
+- **Mistral API key** — a La Plateforme (console.mistral.ai) key running Mistral Large 4,
+  Small 4 and the Ministral 3 family (all with vision) through `MISTRAL_CHAT_URL`
+  (`api.mistral.ai/v1/chat/completions`); the menu lives in
+  [`shared/modelMenu.ts`](shared/modelMenu.ts).
+- **Le Chat subscription** — sign in with your Mistral account (OIDC browser flow, the same one
+  the Mistral Vibe CLI uses, with its public client id as the default `MISTRAL_OAUTH_CLIENT_ID`).
+  The picker's lineup is the account's live `/v1/model-catalog` (the same catalog the Vibe CLI
+  reads, so hosted third-party models like GLM and DeepSeek show up too; cached 30 min, with a
+  curated fallback roster). Runs go through `api.mistral.ai`'s Chat Completions, authenticated by
+  the OIDC id token with your organization/workspace (read from `/v1/users/me/workspaces`) in
+  `x-external-*` headers, and the reasoning-effort picker rides the request as Mistral's
+  `reasoning_effort`. The selected model's catalog controls image support and effort choices,
+  including `none` where supported. A saved model survives cache expiry and server restarts;
+  if it cannot be resolved, the task fails explicitly instead of running a different model.
+  Setting `MISTRAL_OAUTH_WORKSPACE_ID` requires that exact workspace to be found at sign-in.
+  No API key involved.
 - **Gemini cloud pilot** — an operator-managed prototype running the official Gemini CLI in an
   isolated worker using Google sign-in. Disabled by default; see the
   [pilot setup and verification guide](docs/gemini-cloud-pilot.md).
@@ -411,21 +481,24 @@ catalog, asked with that account's credential when the picker opens (`server/mod
 `GET /api/model-account/models`): the Codex backend's catalog for a ChatGPT subscription (the
 same list the Codex CLI reads, asked as `CHATGPT_CODEX_CLIENT_VERSION`), OpenAI's and
 Anthropic's `/v1/models`, Gemini's `/v1beta/models`. A newly released model is on the menu
-without an upgrade; the curated entries above sit on top as recommendations, a curated tier the
-account cannot run is left off, and the curated menu alone is served if the provider cannot be
-reached. OpenRouter stays on its curated roster, whose hand-checked vision flags are what the
-run relies on.
+without an upgrade; the newest generation leads, the curated entries above it within each
+generation as recommendations, every id is spelled the way the curated ones are, a curated tier
+the account cannot run is left off, and the curated menu alone is served if the provider cannot be
+reached. OpenRouter, DeepSeek, Kimi and Kimi Code stay on their curated rosters, whose hand-checked vision
+flags are what the run relies on. DeepSeek and Kimi return their reasoning as `reasoning_content`
+and refuse a tool-calling conversation that leaves it out, so the transport keeps it in the run's
+history and sends it back on every turn.
 
-Azure OpenAI is deliberately _not_ a connectable account kind, and the OpenRouter/Gemini endpoints
-are fixed constants: a user-supplied endpoint would be a URL the server fetches with the run's full
+Azure OpenAI is deliberately _not_ a connectable account kind, and the OpenRouter/Gemini/DeepSeek/Kimi
+endpoints are fixed constants: a user-supplied endpoint would be a URL the server fetches with the run's full
 context — an SSRF vector — so custom endpoints stay server-level configuration only.
 
 Either way the user picks their **model tier** in Settings from that provider's curated menu — on
-OpenAI, `gpt-6-astra` (the newest flagship; on a ChatGPT subscription it needs Plus or better and
-OpenAI is still rolling it out per account), `gpt-5.6-sol` (flagship), `gpt-5.6-terra` (the default
-workhorse) or `gpt-5.6-luna` (cheap and fast). They are paying for it, so the choice is theirs;
-`DOOP_AGENT_OPENAI_MODEL`, `DOOP_AGENT_OPENROUTER_MODEL` and `DOOP_AGENT_GEMINI_MODEL` only set the
-default they start on. Note that
+OpenAI, `gpt-6.2-astra` (the flagship, priciest; on a ChatGPT subscription it runs on supported
+plans, and Enterprise and Edu admins switch it on), `gpt-6.2-sol` (the default workhorse),
+`gpt-6.1-terra` (fast and efficient) or `gpt-6-luna` (cheapest and fastest). They are paying for it, so the choice is theirs;
+`DOOP_AGENT_OPENAI_MODEL`, `DOOP_AGENT_OPENROUTER_MODEL`, `DOOP_AGENT_GEMINI_MODEL`,
+`DOOP_AGENT_DEEPSEEK_MODEL`, `DOOP_AGENT_KIMI_MODEL` and `DOOP_AGENT_KIMI_CODE_MODEL` only set the default they start on. Note that
 `gpt-5.4` and `gpt-5.4-mini` retire from ChatGPT-authenticated Codex on **31 August 2026**, so
 pinning a 5.4 id via that env var will break the subscription path after that date.
 
@@ -463,23 +536,33 @@ authenticate over OAuth and drive the canvas from outside, on your own subscript
 Three paths, same canvas: the Doop Agent on our key (free tier), the Doop Agent on your key, or your
 own agent over MCP.
 
-| Variable                        | Default                     | What it does                                                                         |
-| ------------------------------- | --------------------------- | ------------------------------------------------------------------------------------ |
-| `DOOP_AGENT_PROVIDER`           | `anthropic`                 | What the free tier runs on: `anthropic` \| `azure`                                   |
-| `ANTHROPIC_API_KEY`             | _unset_                     | Pays for the free Doop Agent tier (default provider) and the distiller               |
-| `AZURE_OPENAI_ENDPOINT`         | _unset_                     | The free tier's Azure OpenAI resource, when `DOOP_AGENT_PROVIDER=azure`              |
-| `AZURE_OPENAI_API_KEY`          | _unset_                     | A key of that resource                                                               |
-| `AZURE_OPENAI_DEPLOYMENT`       | _unset_                     | The deployment the free tier runs on                                                 |
-| `AZURE_OPENAI_API_VERSION`      | _unset_                     | Pins an `api-version` query parameter; the v1 surface needs none                     |
-| `AZURE_OPENAI_REASONING_EFFORT` | _unset_                     | Reasoning effort on Azure runs; unset sends none (non-reasoning-safe)                |
-| `RESIDENT_TASK_LIMIT`           | `0`                         | Free Doop Agent tasks per account; `0` means a connected account from the first task |
-| `DOOP_AGENT_MODEL`              | `claude-opus-5`             | Model for the Doop Agent on the server's Anthropic key                               |
-| `DOOP_AGENT_OPENAI_MODEL`       | `gpt-5.6-terra`             | Default tier on a user's account; each user can pick another in Settings             |
-| `DOOP_AGENT_OPENAI_EFFORT`      | `medium`                    | Default reasoning effort on a user's OpenAI account; each user can pick low–xhigh    |
-| `DOOP_AGENT_OPENROUTER_MODEL`   | `moonshotai/kimi-k2.6`      | Default model on a connected OpenRouter key                                          |
-| `DOOP_AGENT_GEMINI_MODEL`       | `gemini-3.7-flash`          | Default model on a connected Gemini key                                              |
-| `CHATGPT_CONNECT_DISABLED`      | _unset_                     | `1` hides the ChatGPT flow, leaving the API-key path                                 |
-| `DOOP_DISTILL_MODEL`            | `claude-haiku-4-5-20251001` | Model for the guideline distiller                                                    |
+| Variable                        | Default                                | What it does                                                                         |
+| ------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------ |
+| `DOOP_AGENT_PROVIDER`           | `anthropic`                            | What the free tier runs on: `anthropic` \| `azure` \| `mistral`                      |
+| `ANTHROPIC_API_KEY`             | _unset_                                | Pays for the free Doop Agent tier (default provider) and the distiller               |
+| `MISTRAL_API_KEY`               | _unset_                                | Pays for the free tier when `DOOP_AGENT_PROVIDER=mistral` (La Plateforme key)        |
+| `DOOP_AGENT_MISTRAL_MODEL`      | `mistral-large-4`                      | The free tier's Mistral model, and the default for connected Mistral keys            |
+| `MISTRAL_OAUTH_ISSUER`          | `https://auth.mistral.ai`              | OIDC issuer for Le Chat subscription sign-in                                         |
+| `MISTRAL_OAUTH_CLIENT_ID`       | `829da7e7-628f-4795-829a-8cca609c76d4` | Public OIDC client for Le Chat sign-in (the Vibe CLI's own); empty switches it off   |
+| `MISTRAL_OAUTH_REDIRECT_URI`    | `http://127.0.0.1:8766/callback`       | Loopback redirect the client has registered                                          |
+| `MISTRAL_OAUTH_CALLBACK_PORT`   | `8766`                                 | Loopback port Doop listens on during the sign-in                                     |
+| `MISTRAL_OAUTH_WORKSPACE_ID`    | _unset_                                | Pin a workspace when the account belongs to several (first one wins otherwise)       |
+| `AZURE_OPENAI_ENDPOINT`         | _unset_                                | The free tier's Azure OpenAI resource, when `DOOP_AGENT_PROVIDER=azure`              |
+| `AZURE_OPENAI_API_KEY`          | _unset_                                | A key of that resource                                                               |
+| `AZURE_OPENAI_DEPLOYMENT`       | _unset_                                | The deployment the free tier runs on                                                 |
+| `AZURE_OPENAI_API_VERSION`      | _unset_                                | Pins an `api-version` query parameter; the v1 surface needs none                     |
+| `AZURE_OPENAI_REASONING_EFFORT` | _unset_                                | Reasoning effort on Azure runs; unset sends none (non-reasoning-safe)                |
+| `RESIDENT_TASK_LIMIT`           | `0`                                    | Free Doop Agent tasks per account; `0` means a connected account from the first task |
+| `DOOP_AGENT_MODEL`              | `claude-opus-5-5`                      | Model for the Doop Agent on the server's Anthropic key                               |
+| `DOOP_AGENT_OPENAI_MODEL`       | `gpt-6.2-sol`                          | Default tier on a user's account; each user can pick another in Settings             |
+| `DOOP_AGENT_OPENAI_EFFORT`      | `medium`                               | Default reasoning effort on a user's OpenAI account; each user can pick low–xhigh    |
+| `DOOP_AGENT_OPENROUTER_MODEL`   | `moonshotai/kimi-k3.1-pro`             | Default model on a connected OpenRouter key                                          |
+| `DOOP_AGENT_GEMINI_MODEL`       | `gemini-4-hydrogen`                    | Default model on a connected Gemini key                                              |
+| `DOOP_AGENT_DEEPSEEK_MODEL`     | `deepseek-flash`                       | Default model on a connected DeepSeek key                                            |
+| `DOOP_AGENT_KIMI_MODEL`         | `kimi-k3.1-pro`                        | Default model on a connected Kimi key                                                |
+| `DOOP_AGENT_KIMI_CODE_MODEL`    | `k3.1-pro`                             | Default model on a connected Kimi Code plan                                          |
+| `CHATGPT_CONNECT_DISABLED`      | _unset_                                | `1` hides the ChatGPT flow, leaving the API-key path                                 |
+| `DOOP_DISTILL_MODEL`            | `claude-haiku-5-5`                     | Model for the guideline distiller                                                    |
 
 `RESIDENT_TASK_LIMIT` is the free-tier meter. By default it is `0`: the Doop Agent only runs once
 the user connects a model account (any of the kinds above) — a connected
@@ -582,7 +665,9 @@ etc.), alongside email/password — not a replacement for it. Set `OIDC_ISSUER`,
 `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` together to enable it; a partial set refuses
 to boot rather than run with SSO half-configured. `OIDC_SCOPES` (default
 `openid email profile`) and `OIDC_PROVIDER_NAME` (default `SSO`, shown on the login
-button — e.g. `Zitadel`) are optional. Signing in via SSO links to an existing
+button — e.g. `Zitadel`) are optional. Register
+`<BETTER_AUTH_URL>/api/auth/oauth2/callback/oidc` as the redirect URI at the provider.
+Signing in via SSO links to an existing
 email/password account when the emails match and the provider marks the email
 verified, and this works even on an instance with no SMTP configured, where a
 local account could otherwise never verify on its own. SSO alone never grants
@@ -614,6 +699,17 @@ org-only door. Microsoft does not assert email ownership unless the app registra
 ID token includes the `email` and `verified_primary_email` optional claims; without them a
 Microsoft sign-in still works but only links to an existing account that is already
 verified. Everything else (allowlist, admin promotion) follows the SSO rules above.
+
+### Sign in with GitHub
+
+Same shape as Google. Register an OAuth app under
+[GitHub developer settings](https://github.com/settings/developers) with
+`<BETTER_AUTH_URL>/api/auth/callback/github` as the authorization callback URL, generate a
+client secret, and set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` together. It is a
+separate app from the `GITHUB_APP_*` GitHub App that imports repositories. Doop takes the
+account's primary GitHub address (the `user:email` scope), not the one shown on the public
+profile, and links to an existing account when GitHub has verified that address. Everything
+else (allowlist, admin promotion) follows the SSO rules above.
 
 ### Sign in with Apple
 
@@ -675,11 +771,16 @@ docker run -p 4400:4400 -e BETTER_AUTH_URL=http://localhost:4400 -e BETTER_AUTH_
 Every variable is optional except the two marked required in production. Each one is declared and
 validated once at boot ([`server/env.ts`](server/env.ts)) and documented in
 [`.env.example`](.env.example), which also lists endpoint overrides and other rarely needed knobs.
+
+The server listens on port `4400` on all interfaces by default (IPv6 when available, otherwise IPv4;
+most operating systems also accept IPv4 on the default IPv6 listener). Set `HOST=127.0.0.1` to restrict
+it to local IPv4 connections, or `HOST=::1` for local IPv6, and `PORT` to change the listening port.
+
 This is the short list a self-hoster usually touches:
 
 | What               | Variables                                                                                                                                                            | Without them                                                                       |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Core               | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (both required in production), `DATABASE_URL`, `TRUSTED_ORIGINS`, `PORT`                                                     | Embedded PGlite in `data/pg`, localhost origins                                    |
+| Core               | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (both required in production), `DATABASE_URL`, `TRUSTED_ORIGINS`, `HOST`, `PORT`                                             | Embedded PGlite in `data/pg`, localhost origins                                    |
 | Sign-in            | `OIDC_*`, `GOOGLE_*`, `MICROSOFT_*`, `APPLE_*`, `SIGNUP_EMAIL_DOMAINS`, `ADMIN_EMAILS` ([Accounts](#accounts))                                                       | Email/password only, open signup                                                   |
 | Email              | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_SECURE`, `EMAIL_FROM`, `REQUIRE_EMAIL_VERIFICATION`                                                        | Emails print to the server log; no verification                                    |
 | Object storage     | `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `ENDPOINT`, `REGION` (any S3-compatible store)                                                                       | Uploaded assets stored under `data/assets`                                         |
@@ -777,6 +878,30 @@ For website viewing/imports, setting `CONTEXT_DEV_API_KEY` makes Context.dev acq
 HTML while Doop still sanitizes it and renders the preview locally; without the key, Doop navigates
 to the public page directly in Chromium.
 
+### From a shell: the doop CLI
+
+An agent that has a shell (Claude Code, Codex, Cursor) or a CI job can work on a canvas without MCP,
+through the `doop` CLI: frames and components are local files it edits with its own tools, and
+screenshots and exports are written to disk. It is one dependency-free file, on npm as
+`@doop-design/cli`. It signs in through the browser, or with an agent key in CI.
+
+```bash
+npm install -g @doop-design/cli        # or bun add -g, pnpm add -g; npx @doop-design/cli runs it uninstalled
+export DOOP_SERVER=http://localhost:4300
+doop login                             # approve in the browser; in CI set DOOP_API_KEY to an agent key
+
+doop link --create "Onboarding v2"     # or an existing canvas: its id, name or URL
+doop pull                              # frames -> designs/*.html
+doop push                              # changed files -> the canvas, live
+doop screenshot designs/hero.html      # prints the path of a PNG
+doop wait                              # blocks until a person leaves feedback
+```
+
+A server also serves the CLI it was built with at `/cli/doop.mjs`, for when no registry is reachable.
+
+`doop init` tells the coding agents in a repository about it. Commands, conflicts, components, CI
+use and the HTTP endpoints underneath are in [docs/cli.md](docs/cli.md).
+
 ### Design sync: push an app's live screens onto a canvas
 
 Server-side import can't reach apps behind SSO or a VPN. The **doop-sync snippet** flips the capture
@@ -836,7 +961,7 @@ tools; `tests/agentToolParity.test.ts` lists the MCP tools it does not have yet.
 
 ### MCP tools
 
-40 tools: 38 built in ([`server/mcp.ts`](server/mcp.ts)) plus the two Linear tools its extension
+42 tools: 40 built in ([`server/mcp.ts`](server/mcp.ts)) plus the two Linear tools its extension
 registers ([`server/linear/extension.ts`](server/linear/extension.ts)). Every tool carries
 read-only / destructive / idempotent annotations; the server registers no MCP prompts.
 
@@ -849,7 +974,9 @@ read-only / destructive / idempotent annotations; the server registers no MCP pr
 | `list_canvases`          | List the canvases you can open, including workspace canvases                                                        |
 | `create_canvas`          | Create a canvas (optionally in a workspace), returns its shareable id                                               |
 | `get_canvas`             | Canvas layout: every frame's position/size/meta                                                                     |
+| `update_canvas`          | Rename a canvas                                                                                                     |
 | `set_canvas_pages`       | Create, rename, reorder or delete canvas pages                                                                      |
+| `set_page_background`    | Paint one page's canvas a color of its own, or clear it back to the theme paper                                     |
 | **Frames**               |                                                                                                                     |
 | `create_frame`           | Add a frame with HTML (auto-placed if no x/y)                                                                       |
 | `get_frame`              | Read a frame including its HTML                                                                                     |
@@ -870,6 +997,8 @@ read-only / destructive / idempotent annotations; the server registers no MCP pr
 | `get_comments`           | Read element and canvas comments with their replies, optionally filtered by frame or resolution state, no claiming  |
 | `reply_to_comment`       | Reply inside an element-comment thread; `@mention` of a resident role is metered like a browser comment             |
 | `resolve_comment`        | Resolve an element-comment thread; resolving an `@mention` thread records the exchange in canvas Memory             |
+| `report_issue`           | Report a tool failure or missing capability to the instance admins                                                  |
+| `share_feedback`         | Share suggestions and feedback with the instance admins                                                             |
 | **Design memory**        |                                                                                                                     |
 | `list_guidelines`        | List a canvas's style guides (brand rules, style recipes) with one-line summaries                                   |
 | `get_guidelines`         | Read one style guide in full — the rules every frame on the canvas must follow                                      |
@@ -881,7 +1010,7 @@ read-only / destructive / idempotent annotations; the server registers no MCP pr
 | `search_icons`           | 200,000+ open-source icons (Iconify) as hotlinkable SVGs                                                            |
 | `search_logos`           | Real company logos by brand name or domain (Brandfetch, vector marks)                                               |
 | `list_backgrounds`       | Curated hero/section/bento backgrounds (glows, grainy meshes, aurora, painterly) as thumbnails                      |
-| `search_inspiration`     | Curated real landing pages with palette, fonts and a mood line (Refero Styles)                                      |
+| `search_inspiration`     | Curated live landing pages with style, color, fonts and sections (One Page Love)                                    |
 | `generate_image`         | Generate an image with the model the user picked in Settings (GPT Image, Nano Banana or Seedream) → asset URL       |
 | `upload_asset`           | Store your own file — from a URL, a one-time local-file upload URL, or inline base64                                |
 | **Web**                  |                                                                                                                     |
@@ -980,7 +1109,7 @@ edit the brief to choose dimensions, languages and deliverables. Generated desig
 Schedules are checked every minute; approvals and ongoing work every five seconds. One run
 per automation is active at a time. Up to ten approvals are grouped into each run, with each
 approval processed once, including after a restart or run-history cleanup. Enabling a workflow
-watches future approvals; **Run now** also picks up existing, unprocessed approvals.
+watches future approvals; **Run now** (⌘⌥↩, Ctrl+Alt+↩ elsewhere) also picks up existing, unprocessed approvals.
 Changing an approved source to draft or needs review stops its remaining workflow steps.
 Agent work times out after one hour. Sizes, languages, and asset briefs are editable presets.
 
@@ -1039,7 +1168,7 @@ The realtime protocol is plain JSON over `/ws`, one room per canvas; its message
 The main entry points (the server has about 70 modules in all):
 
 ```
-server/            Node (tsx) — one process on :4400
+server/            Node 26 (runs the TypeScript directly) — one process on :4400
   index.ts         Express REST API + ws rooms + presence + static serving (prod)
   store.ts         In-memory canvas/frame state (hot path), write-through to the DB
   db/              Drizzle schema + PGlite/Postgres connection + migrations
@@ -1078,7 +1207,7 @@ change them together.
 
 Frame HTML renders in `<iframe sandbox="allow-scripts">` — scripts run, but no same-origin access and
 no reach into the app. Each iframe loads a small bootstrap once; new HTML is `postMessage`d in and
-**DOM-morphed in place** (`src/lib/frameRuntime.ts`), so updates and streaming ticks never white-flash
+**DOM-morphed in place** (`src/frame-runtime/morph.ts`), so updates and streaming ticks never white-flash
 the frame with a full document reload. Changed `<script>`s re-execute; unchanged styles/fonts are
 untouched. The realtime layer is plain JSON over a per-canvas WebSocket room;
 REST/MCP mutations are broadcast to the room by the shared actions layer, so human and agent edits go
@@ -1092,8 +1221,8 @@ contributors sign the [CLA](CLA.md); a bot asks for it on your first PR.
 | Command                           | What it does                                                                      |
 | --------------------------------- | --------------------------------------------------------------------------------- |
 | `bun run test`                    | Vitest over `tests/`: unit tests plus integration tests that boot the real server |
-| `bun run typecheck`               | `tsgo`, the native TypeScript compiler                                            |
-| `bun run lint` / `bun run format` | oxlint + ESLint / Prettier                                                        |
+| `bun run typecheck`               | `tsc`, the native TypeScript 7 compiler                                           |
+| `bun run lint` / `bun run format` | oxlint / Prettier                                                                 |
 | `bun run doc-lint`                | Checks that `CLAUDE.md` and `.context/` stay in step with the code                |
 | `bun run storybook`               | The component catalogue on :6006                                                  |
 

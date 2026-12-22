@@ -63,20 +63,18 @@ parts that apply to Doop are in `handleMcpRequest`:
 
 ### Annotation policy
 
-- `readOnlyHint: true` only for tools that change nothing about the design: reads, searches,
-  screenshots, export URLs. Reads that take `agent_name` (`get_canvas`, `get_frame_screenshot`,
-  `get_guidelines`, `list_guidelines`) also deliver, and thereby claim, the human feedback
-  addressed to that agent. That is bookkeeping about the caller's own inbox, not a change to
-  the canvas, so they stay read-only: the hint decides whether the host asks the person before
-  running a tool, and asking before every read would make the app unusable. `get_feedback`
-  exists to claim work, so it is the one feedback-claiming write.
-- `destructiveHint: true` for deletion and whole-content overwrites: `delete_frame`,
-  `set_canvas_pages` (can delete pages), `set_frame_html` and `set_guidelines` (replace). The
-  streaming path (`append_frame_html`, `start: true`) and `edit_frame_html` stay non-destructive:
-  they are how designs are made and ChatGPT would otherwise ask to confirm every section.
-- `openWorldHint: true` for anything reaching the public internet: website viewing/importing,
-  stock photos, icons, logos, inspiration, `upload_asset` and `import_psd` (fetch a URL).
-  `list_backgrounds` and `generate_image` are bounded services, so `false`.
+- `readOnlyHint: true` only for tools that change nothing anywhere: reads, searches,
+  screenshots, export URLs (`export_frame` returns a link). A read-only tool never claims human feedback: `withFeedbackNotice` only says requests are
+  waiting and points to `get_feedback`, which claims them (a stored write, so not read-only),
+  as do the tools that change the canvas. OpenAI rejected the first submission (2026-10-29)
+  partly because reads claimed feedback while marked read-only.
+- `destructiveHint: true` for anything that can remove or overwrite content: `delete_frame`,
+  `set_canvas_pages` (can delete pages), `set_frame_html`, `set_guidelines` and
+  `restore_frame_version` (replace), `append_frame_html` (`start: true` clears the frame) and
+  `edit_frame_html` (find-and-replace can delete content).
+- `openWorldHint: true` for anything reaching a third party: website viewing/importing, stock
+  photos, icons, logos, inspiration, `upload_asset` (fetches a URL),
+  `generate_image` (OpenAI). `list_backgrounds` serves Doop's own library, so `false`.
 
 ## The preview card (`server/chatgptApp.ts`)
 
@@ -88,10 +86,17 @@ served for chats that hold it), served as
 `text/html;profile=mcp-app` (the MCP Apps standard, which ChatGPT now speaks) with ChatGPT's
 original `openai/*` aliases set as well:
 
+- Who is told about it (`embedsPreview`): only clients known to show the card inside the
+  conversation, ChatGPT (`openai-mcp`, OAuth application `ChatGPT`) and Claude
+  (`Anthropic/ClaudeAI`, `claude-ai`, OAuth applications `Claude` and `Doop for Claude Desktop`).
+  Every other client gets the tools without the `_meta` link and the same text results: Pi
+  supports MCP Apps with nowhere to embed a card and opened a browser tab per call. The resource
+  itself is served to everyone, so cards already rendered keep loading. A new host that embeds
+  cards is added to `EMBEDDING_CLIENTS` by both of its names.
 - Tools that carry it: `get_canvas`, `set_frame_html`, `edit_frame_html`, `update_frame`,
   `get_frame_screenshot`, `import_webpage`, `import_psd`. Each adds `structuredContent:
-CanvasPreview` (`{ canvas: {id,name,url}, frames: [{id,name,width,height,image_url,url,empty}]
-}`) via `withPreview()`. `append_frame_html` deliberately has no card: one card per streamed
+  CanvasPreview` (`{ canvas: {id,name,url}, frames: [{id,name,width,height,image_url,url,empty}]
+  }`) via `withPreview()`. `append_frame_html` deliberately has no card: one card per streamed
   chunk would flood the chat; the review screenshot after the stream shows the result. Neither
   does `create_frame`: in the streaming flow the frame is empty at that point, and a card showing
   a blank artboard never updates (seen in the first real ChatGPT test, 2026-10-16). A frame whose
@@ -106,7 +111,7 @@ CanvasPreview` (`{ canvas: {id,name,url}, frames: [{id,name,width,height,image_u
   to `window.open`) and ChatGPT's original `window.openai` globals (`toolOutput`,
   `openai:set_globals`, `openExternal`). The handshake messages were taken from
   `@modelcontextprotocol/ext-apps` 2.0.3 rather than bundling it, so there is no build step.
-  Colours come from the host's `--color-*` tokens with Doop fallbacks.
+  Colors come from the host's `--color-*` tokens with Doop fallbacks.
 - Image loads are metered: the card runs in a sandbox iframe that sends no Doop cookies, so each
   uncached render counts against the anonymous per-IP budget (`PREVIEW_RENDERS_PER_MIN`, 12).
   Three things keep it inside that budget: `get_frame_screenshot` primes the image cache with
@@ -170,7 +175,7 @@ the package; the dashboard rejects them.
 6. Test through [ChatGPT Plugins](https://chatgpt.com/plugins) first (**+ → Add custom MCP server**):
    connect, install the resulting plugin, run a brief, check that the preview card renders,
    that "Open in Doop" opens the canvas, and that a revoked token re-triggers the sign-in.
-7. Submit. Annotation justifications are no longer required; appeal if automated review flags one.
+7. Deploy, then **Rescan** the draft (the hints come from the scan, not the form), and submit. Put per-tool annotation justifications in "Additional Submission Context"; reviewer credentials live under **⋯ → Edit review information**.
 
 Example prompts for the listing:
 
