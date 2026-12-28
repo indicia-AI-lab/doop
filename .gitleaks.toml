@@ -1,0 +1,13 @@
+# Reviewed gitleaks false positives, kept as narrow as possible (file and pattern).
+# Reviewed: 2026-12-28. Review again: 2027-06-28.
+# Keep targetRules: without it gitleaks skips the whole file, even with condition = "AND".
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up provider keys in tests."
+targetRules = ["gcp-api-key", "generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)tests/[^/]+\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''TestKey''', '''KeyLongEnough''', '''^sk-kimi-test-key-''', '''^test-secret-at-least-32-chars''']
