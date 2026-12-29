@@ -185,3 +185,8 @@ reason = "Alleen in de desktop-app van upstream; Indicia bouwt en levert alleen 
 id = "GHSA-rwwr-mcmf-whxp"
 ignoreUntil = 2027-03-22
 reason = "Alleen in de desktop-app van upstream; Indicia bouwt en levert alleen het server-image."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0724"
+ignoreUntil = 2027-03-22
+reason = "zbus 5.19.0 (desktop, beide Tauri-lockfiles): fix in 5.19.1. Alleen in de desktop-app van upstream, die Indicia niet bouwt of levert. Niet in het server-image."
